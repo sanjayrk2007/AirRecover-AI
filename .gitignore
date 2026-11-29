@@ -233,3 +233,9 @@ __pycache__/
 # Raw and generated datasets
 data/raw/
 data/processed/
+
+# Trained machine learning model artifacts
+models/
+
+# macOS metadata
+.DS_Store

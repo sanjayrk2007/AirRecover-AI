@@ -3,3 +3,7 @@ pandas
 requests
 scikit-learn
 pytest
+matplotlib
+joblib
+xgboost
+lightgbm

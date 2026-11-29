@@ -105,20 +105,29 @@ def build_features(quarter, filename):
     # Keep only features available from the published schedule
     # and the prediction date.
     feature_columns = [
-        "FlightDate",
-        "day_of_week",
-        "day_of_month",
-        "month",
-        "is_weekend",
-        "dep_hour_sin",
-        "dep_hour_cos",
-        "arr_hour_sin",
-        "arr_hour_cos",
-        "Origin",
-        "Dest",
-        "scheduled_duration",
-        "distance",
-        "DepDel15",
+    # Flight identity — required for exact target matching
+    "FlightDate",
+    "Reporting_Airline",
+    "Flight_Number_Reporting_Airline",
+    "Origin",
+    "Dest",
+    "CRSDepTime",
+
+    # Scheduled flight information
+    "CRSArrTime",
+    "day_of_week",
+    "day_of_month",
+    "month",
+    "is_weekend",
+    "dep_hour_sin",
+    "dep_hour_cos",
+    "arr_hour_sin",
+    "arr_hour_cos",
+    "scheduled_duration",
+    "distance",
+
+    # Delay classification target
+    "DepDel15",
     ]
 
     output = df[feature_columns].copy()

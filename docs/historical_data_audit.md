@@ -453,8 +453,24 @@ The next Level 2 tasks focus on building the synthetic operational environment:
 The initial ML modeling strategy will use Q1 2025 for training, Q2 2025 for validation, and Q3 2025 for final testing. Q3 must remain untouched during model selection.
 
 ---
+## 10. Level 2 Completion and Subsequent Work
 
-## 10. Important Dataset Limitation
+The historical data acquisition, cleaning, validation, baseline feature engineering, and advanced historical feature engineering stages have been completed.
+
+The historical dataset and engineered features are now used by the Level 3 machine learning pipeline.
+
+The subsequent project stages include:
+
+- Completion of delay classification analysis.
+- Cancellation prediction and delay regression.
+- Definition of a synthetic airline operational network.
+- Generation of aircraft schedules and rotations.
+- Definition of airport capacity, turnaround, and passenger-connection constraints.
+- Development and evaluation of recovery optimisation.
+
+The synthetic operational environment will remain separate from historical BTS data.
+
+## 11. Important Dataset Limitation
 
 The BTS dataset provides historical flight-operation records for reportable US carrier operations.
 

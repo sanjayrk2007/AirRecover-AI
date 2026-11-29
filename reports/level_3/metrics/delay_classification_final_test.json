@@ -1,0 +1,14 @@
+{
+    "selected_model": "random_forest",
+    "validation_pr_auc": 0.41187130026526064,
+    "q3_test_metrics": {
+        "pr_auc": 0.47195128831800537,
+        "roc_auc": 0.7040252664572917,
+        "accuracy": 0.5660995438569021,
+        "precision": 0.38449495186035154,
+        "recall": 0.8119675026492406,
+        "f1": 0.5218674512795365
+    },
+    "training_records": 471738,
+    "test_records": 242687
+}
