@@ -227,74 +227,166 @@ def optimize_expected_under_ml_scenarios(
     budget_inr: int | None = None,
 ) -> dict:
     """
-    Demonstrate prediction-to-optimization integration using ML outputs as
-    probabilistic scenario weights (not deterministic triggers).
+    Demonstrate ML-to-OR integration using delay probabilities to scale
+    explicit 15-, 30-, and 60-minute disruption-impact assumptions.
+
+    Scenario weights and impact durations are illustrative assumptions,
+    not empirically learned probabilities or predicted delay durations.
     """
-    merged = flights.merge(ml_predictions, on="flight_id", how="left")
-    merged["delay_probability"] = merged["delay_probability"].fillna(0.0)
-    merged["delay_severity_minutes"] = merged["delay_severity_minutes"].fillna(0.0)
-    merged["cancellation_probability"] = merged["cancellation_probability"].fillna(0.0)
+    required_columns = {
+        "flight_id",
+        "delay_probability",
+        "cancellation_probability",
+    }
+    missing_columns = required_columns - set(ml_predictions.columns)
+    if missing_columns:
+        raise ValueError(
+            f"ML predictions missing required columns: {sorted(missing_columns)}"
+        )
 
-    # Construct 3 weighted disruption scenarios:
-    # 1. Nominal synthetic baseline (weight 0.50)
-    # 2. ML-expected severity perturbation on high-delay-risk legs (weight 0.35)
-    # 3. Stress scenario incorporating low-confidence cancellation/severe tail risk (weight 0.15)
-    s1 = flights.copy()
+    if flights["flight_id"].isna().any():
+        raise ValueError("Recovery flights contain null flight_id values.")
+    if ml_predictions["flight_id"].isna().any():
+        raise ValueError("ML predictions contain null flight_id values.")
 
-    s2 = flights.copy()
-    ml_add = np.where(
-        merged["delay_probability"] >= 0.40,
-        np.round(merged["delay_probability"] * merged["delay_severity_minutes"] * 0.5).astype(int),
-        0,
-    )
-    s2["initial_delay_minutes"] = np.maximum(s2["initial_delay_minutes"], ml_add)
+    flight_ids = flights["flight_id"].astype(str)
+    prediction_ids = ml_predictions["flight_id"].astype(str)
 
-    s3 = flights.copy()
-    stress_add = np.round(
-        merged["delay_severity_minutes"] * (0.5 + 2.0 * merged["cancellation_probability"])
-    ).astype(int)
-    s3["initial_delay_minutes"] = np.maximum(s3["initial_delay_minutes"], stress_add)
+    if flight_ids.duplicated().any():
+        raise ValueError("Recovery flights contain duplicate flight_id values.")
+    if prediction_ids.duplicated().any():
+        raise ValueError("ML predictions contain duplicate flight_id values.")
 
-    scenarios = [(0.50, s1), (0.35, s2), (0.15, s3)]
+    expected_ids = set(flight_ids)
+    supplied_ids = set(prediction_ids)
+    missing_ids = expected_ids - supplied_ids
+    unexpected_ids = supplied_ids - expected_ids
 
-    # Evaluate candidate Pareto plans from nominal + stress scenarios across weighted scenarios
-    _, _ = optimize_recovery_exact(s1, aircraft, lambda_cost=lambda_cost, budget_inr=budget_inr)
-    plan_s2, _ = optimize_recovery_exact(s2, aircraft, lambda_cost=lambda_cost, budget_inr=budget_inr)
-    plan_s3, _ = optimize_recovery_exact(s3, aircraft, lambda_cost=lambda_cost, budget_inr=budget_inr)
-    plan_s1, _ = optimize_recovery_exact(s1, aircraft, lambda_cost=lambda_cost, budget_inr=budget_inr)
+    if missing_ids or unexpected_ids:
+        raise ValueError(
+            "ML prediction coverage mismatch. "
+            f"Missing predictions: {sorted(missing_ids)}; "
+            f"unexpected predictions: {sorted(unexpected_ids)}"
+        )
 
-    candidates = [plan_s1, plan_s2, plan_s3, MANUAL_RECOVERY_PLAN, {}]
+    predictions = ml_predictions.copy()
+    predictions["flight_id"] = prediction_ids
+
+    for column in ("delay_probability", "cancellation_probability"):
+        try:
+            values = pd.to_numeric(predictions[column], errors="raise")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid numeric values in {column}.") from exc
+
+        if not np.isfinite(values.to_numpy(dtype=float)).all():
+            raise ValueError(f"Non-finite values found in {column}.")
+        if not values.between(0.0, 1.0).all():
+            raise ValueError(f"{column} must contain probabilities in [0, 1].")
+
+        predictions[column] = values
+
+    # Align predictions explicitly to the recovery network's flight order.
+    predictions = predictions.set_index("flight_id").loc[flight_ids].reset_index()
+    delay_probabilities = predictions["delay_probability"].to_numpy(dtype=float)
+
+    # Cancellation probability is validated but deliberately not used to
+    # create delay minutes or trigger cancellation actions.
+    scenario_definitions = [
+        ("nominal_15min", 0.50, 15),
+        ("moderate_30min", 0.35, 30),
+        ("stress_60min", 0.15, 60),
+    ]
+
+    scenarios = []
+    scenario_plans = []
+
+    for scenario_name, weight, assumed_impact_min in scenario_definitions:
+        scenario_flights = flights.copy()
+
+        # Probability scales an explicit duration assumption. This is an
+        # expected-impact approximation, not a per-flight duration forecast.
+        expected_impact = np.floor(
+            delay_probabilities * assumed_impact_min + 0.5
+        ).astype(int)
+
+        scenario_flights["initial_delay_minutes"] = np.maximum(
+            scenario_flights["initial_delay_minutes"].to_numpy(dtype=int),
+            expected_impact,
+        )
+
+        scenarios.append((weight, scenario_flights))
+
+        scenario_plan, _ = optimize_recovery_exact(
+            scenario_flights,
+            aircraft,
+            lambda_cost=lambda_cost,
+            budget_inr=budget_inr,
+        )
+        scenario_plans.append(scenario_plan)
+
+    # Evaluate plans from all three scenarios, plus the existing manual and
+    # no-intervention baselines, across the same weighted scenario set.
+    candidates = scenario_plans + [MANUAL_RECOVERY_PLAN, {}]
+
     best_obj = float("inf")
     best_plan = {}
     best_exp_delay = 0.0
     best_cost = 0
 
-    for cand in candidates:
-        exp_delay = 0.0
-        cost = 0
+    for candidate in candidates:
+        expected_delay = 0.0
         feasible = True
-        for w, sc in scenarios:
+
+        for weight, scenario_flights in scenarios:
             try:
-                sim = simulate_network(sc, aircraft, cand)
+                simulation = simulate_network(
+                    scenario_flights, aircraft, candidate
+                )
             except ValueError:
                 feasible = False
                 break
-            exp_delay += w * float(sim["departure_delay_min"].sum())
-            cost = int(sim["action_cost_inr"].sum())
-        if not feasible or (budget_inr is not None and cost > budget_inr):
+
+            expected_delay += (
+                weight * float(simulation["departure_delay_min"].sum())
+            )
+
+        if not feasible:
             continue
-        obj = exp_delay + lambda_cost * cost
-        if obj < best_obj:
-            best_obj = obj
-            best_plan = cand
-            best_exp_delay = exp_delay
+
+        # Action costs depend on the plan, not the disruption scenario.
+        cost = sum(
+            ACTION_CATALOG[action]["cost_inr"]
+            for action in candidate.values()
+        )
+
+        if budget_inr is not None and cost > budget_inr:
+            continue
+
+        objective = expected_delay + lambda_cost * cost
+        if objective < best_obj:
+            best_obj = objective
+            best_plan = candidate
+            best_exp_delay = expected_delay
             best_cost = cost
+
+    if best_obj == float("inf"):
+        raise ValueError("No feasible recovery plan satisfies the supplied budget.")
 
     return {
         "selected_plan": best_plan,
         "expected_propagated_delay_min": round(best_exp_delay, 2),
         "total_cost_inr": best_cost,
         "objective_value": round(best_obj, 2),
+        "scenario_assumptions": [
+            {
+                "name": name,
+                "weight": weight,
+                "assumed_disruption_impact_min": duration,
+            }
+            for name, weight, duration in scenario_definitions
+        ],
+        "cancellation_probability_used_for_optimization": False,
+        "regression_severity_used_for_optimization": False,
     }
 
 

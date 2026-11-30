@@ -8,6 +8,7 @@ from src.ml.build_cancellation_features_v2 import compute_rolling_group_stats
 from src.ml.evaluate_cancellation_v2_features import add_bayesian_smoothed_rates
 from src.ml.inference import DisruptionPredictor
 from src.optimization.optimize_recovery import (
+    optimize_expected_under_ml_scenarios,
     optimize_recovery_exact,
     simulate_network,
     validate_network_and_constraints,
@@ -174,3 +175,141 @@ def test_synthetic_network_and_optimizer_constraints():
     bad_flights.loc[1, "scheduled_departure_utc"] = pd.Timestamp("2026-06-15 10:20", tz="UTC")
     with pytest.raises(ValueError, match="safety minimum"):
         validate_network_and_constraints(bad_flights, aircraft)
+
+
+
+def _small_ml_to_or_network():
+    aircraft = pd.DataFrame([
+        {
+            "aircraft_id": "AC1",
+            "aircraft_type": "A320",
+            "home_base": "DFW",
+            "min_turnaround_min": 45,
+        }
+    ])
+
+    flights = pd.DataFrame([
+        {
+            "flight_id": "F1",
+            "aircraft_id": "AC1",
+            "origin": "DFW",
+            "destination": "ORD",
+            "scheduled_departure_utc": pd.Timestamp("2026-06-15 08:00", tz="UTC"),
+            "scheduled_arrival_utc": pd.Timestamp("2026-06-15 10:00", tz="UTC"),
+            "initial_delay_minutes": 40,
+        },
+        {
+            "flight_id": "F2",
+            "aircraft_id": "AC1",
+            "origin": "ORD",
+            "destination": "DFW",
+            "scheduled_departure_utc": pd.Timestamp("2026-06-15 10:55", tz="UTC"),
+            "scheduled_arrival_utc": pd.Timestamp("2026-06-15 13:00", tz="UTC"),
+            "initial_delay_minutes": 0,
+        },
+    ])
+
+    return aircraft, flights
+
+
+def test_ml_to_or_scenario_assumptions_and_alignment():
+    aircraft, flights = _small_ml_to_or_network()
+
+    # Deliberately omit delay_severity_minutes: regression output must not
+    # be required by or influence the recovery optimizer.
+    predictions = pd.DataFrame([
+        {
+            "flight_id": "F2",
+            "delay_probability": 0.80,
+            "cancellation_probability": 0.10,
+        },
+        {
+            "flight_id": "F1",
+            "delay_probability": 0.20,
+            "cancellation_probability": 0.05,
+        },
+    ])
+
+    result = optimize_expected_under_ml_scenarios(
+        flights, aircraft, predictions, lambda_cost=0.002
+    )
+
+    assert result["scenario_assumptions"] == [
+        {
+            "name": "nominal_15min",
+            "weight": 0.50,
+            "assumed_disruption_impact_min": 15,
+        },
+        {
+            "name": "moderate_30min",
+            "weight": 0.35,
+            "assumed_disruption_impact_min": 30,
+        },
+        {
+            "name": "stress_60min",
+            "weight": 0.15,
+            "assumed_disruption_impact_min": 60,
+        },
+    ]
+    assert result["cancellation_probability_used_for_optimization"] is False
+    assert result["regression_severity_used_for_optimization"] is False
+    assert np.isfinite(result["objective_value"])
+
+
+def test_ml_to_or_rejects_incomplete_or_duplicate_predictions():
+    aircraft, flights = _small_ml_to_or_network()
+
+    incomplete = pd.DataFrame([
+        {
+            "flight_id": "F1",
+            "delay_probability": 0.4,
+            "cancellation_probability": 0.1,
+        }
+    ])
+    with pytest.raises(ValueError, match="coverage mismatch"):
+        optimize_expected_under_ml_scenarios(flights, aircraft, incomplete)
+
+    duplicate = pd.DataFrame([
+        {
+            "flight_id": "F1",
+            "delay_probability": 0.4,
+            "cancellation_probability": 0.1,
+        },
+        {
+            "flight_id": "F1",
+            "delay_probability": 0.5,
+            "cancellation_probability": 0.2,
+        },
+    ])
+    with pytest.raises(ValueError, match="duplicate flight_id"):
+        optimize_expected_under_ml_scenarios(flights, aircraft, duplicate)
+
+
+@pytest.mark.parametrize(
+    "column,bad_value",
+    [
+        ("delay_probability", 1.2),
+        ("delay_probability", np.nan),
+        ("cancellation_probability", -0.1),
+        ("cancellation_probability", np.inf),
+    ],
+)
+def test_ml_to_or_rejects_invalid_probabilities(column, bad_value):
+    aircraft, flights = _small_ml_to_or_network()
+
+    predictions = pd.DataFrame([
+        {
+            "flight_id": "F1",
+            "delay_probability": 0.4,
+            "cancellation_probability": 0.1,
+        },
+        {
+            "flight_id": "F2",
+            "delay_probability": 0.6,
+            "cancellation_probability": 0.2,
+        },
+    ])
+    predictions.loc[0, column] = bad_value
+
+    with pytest.raises(ValueError):
+        optimize_expected_under_ml_scenarios(flights, aircraft, predictions)

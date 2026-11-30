@@ -1,5 +1,71 @@
 {
-  "note": "Synthetic scenario demonstration: ML predictions from 16 BTS Q3 records mapped to synthetic legs.",
+  "note": "Synthetic integration smoke test: 16 recovery flights scored using five cyclically reused checked-in fixture profiles. Repeated profiles are not independent predictions and this is not a model-performance evaluation.",
+  "ml_input_mapping": [
+    {
+      "flight_id": "F001",
+      "fixture_profile_id": "SYN0"
+    },
+    {
+      "flight_id": "F002",
+      "fixture_profile_id": "SYN1"
+    },
+    {
+      "flight_id": "F003",
+      "fixture_profile_id": "SYN2"
+    },
+    {
+      "flight_id": "F004",
+      "fixture_profile_id": "SYN3"
+    },
+    {
+      "flight_id": "F005",
+      "fixture_profile_id": "SYN4"
+    },
+    {
+      "flight_id": "F006",
+      "fixture_profile_id": "SYN0"
+    },
+    {
+      "flight_id": "F007",
+      "fixture_profile_id": "SYN1"
+    },
+    {
+      "flight_id": "F008",
+      "fixture_profile_id": "SYN2"
+    },
+    {
+      "flight_id": "F009",
+      "fixture_profile_id": "SYN3"
+    },
+    {
+      "flight_id": "F010",
+      "fixture_profile_id": "SYN4"
+    },
+    {
+      "flight_id": "F011",
+      "fixture_profile_id": "SYN0"
+    },
+    {
+      "flight_id": "F012",
+      "fixture_profile_id": "SYN1"
+    },
+    {
+      "flight_id": "F013",
+      "fixture_profile_id": "SYN2"
+    },
+    {
+      "flight_id": "F014",
+      "fixture_profile_id": "SYN3"
+    },
+    {
+      "flight_id": "F015",
+      "fixture_profile_id": "SYN4"
+    },
+    {
+      "flight_id": "F016",
+      "fixture_profile_id": "SYN0"
+    }
+  ],
   "deterministic_plan": {
     "F001": "initial_disruption_response",
     "F002": "accelerated_ground_handling",
@@ -12,12 +78,35 @@
   "ml_weighted_result": {
     "selected_plan": {
       "F001": "initial_disruption_response",
+      "F003": "initial_disruption_response",
+      "F005": "initial_disruption_response",
+      "F008": "initial_disruption_response",
       "F009": "initial_disruption_response",
-      "F010": "rapid_turnaround_team",
-      "F013": "initial_disruption_response"
+      "F010": "accelerated_ground_handling",
+      "F013": "initial_disruption_response",
+      "F015": "initial_disruption_response"
     },
-    "expected_propagated_delay_min": 115.55,
-    "total_cost_inr": 15000,
-    "objective_value": 145.55
+    "expected_propagated_delay_min": 125.3,
+    "total_cost_inr": 30000,
+    "objective_value": 185.3,
+    "scenario_assumptions": [
+      {
+        "name": "nominal_15min",
+        "weight": 0.5,
+        "assumed_disruption_impact_min": 15
+      },
+      {
+        "name": "moderate_30min",
+        "weight": 0.35,
+        "assumed_disruption_impact_min": 30
+      },
+      {
+        "name": "stress_60min",
+        "weight": 0.15,
+        "assumed_disruption_impact_min": 60
+      }
+    ],
+    "cancellation_probability_used_for_optimization": false,
+    "regression_severity_used_for_optimization": false
   }
 }
