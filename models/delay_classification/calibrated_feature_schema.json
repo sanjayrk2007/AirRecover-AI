@@ -1,0 +1,54 @@
+{
+  "model_name": "random_forest+isotonic_calibration",
+  "target": "DepDel15",
+  "training_script": "src/ml/build_calibrated_delay_classifier.py",
+  "training_period": "Q1+Q2 2025, earliest 85% of dates (394,008 records)",
+  "validation_period": "Q1+Q2 2025 holdout tail from 2025-06-03 (77,730 records)",
+  "evaluation_period": "Q3 2025 (242,687 records, retrospective only)",
+  "evaluation_period_caveat": "Q3 2025 has previously been used for model/configuration comparisons in this project and is NOT a pristine unseen holdout. Treat Q3 metrics as retrospective reporting only, never as the basis for model or threshold selection.",
+  "selected_configuration": {
+    "classifier": "RandomForestClassifier",
+    "n_estimators": 200,
+    "max_depth": 20,
+    "min_samples_leaf": 50,
+    "class_weight": "balanced_subsample",
+    "calibration_method": "isotonic"
+  },
+  "validation_metrics": {
+    "holdout": {
+      "pr_auc": 0.49592578169652446,
+      "roc_auc": 0.7096603689631025,
+      "brier_score": 0.19251423948335475,
+      "log_loss": 0.5664049873681187,
+      "mean_probability": 0.32069985848449767
+    },
+    "holdout_at_threshold": {
+      "f1": 0.5617066994091013,
+      "precision": 0.45489347950381587,
+      "recall": 0.7340741335044929
+    },
+    "q3_retrospective": {
+      "pr_auc": 0.4551952291863436,
+      "roc_auc": 0.6994164674856279,
+      "brier_score": 0.18731062730092732,
+      "log_loss": 0.5558854204387557,
+      "mean_probability": 0.32237298490254923,
+      "precision_at_selected_threshold": 0.41055314404046034,
+      "recall_at_selected_threshold": 0.7283221476510067,
+      "f1_at_selected_threshold": 0.5251056894004992
+    }
+  },
+  "random_seed": 42,
+  "calibration_method": "isotonic",
+  "selected_threshold": 0.28,
+  "threshold_selection_basis": "Max F1 over a 0.10-0.75 grid, evaluated on the Q1+Q2 chronological holdout tail only (never Q3).",
+  "environment_versions": {
+    "python": "3.14.6",
+    "scikit-learn": "1.9.1",
+    "lightgbm": "4.7.0",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1"
+  },
+  "git_commit": "8c735d6",
+  "notes": "This is the calibrated, deployable counterpart to models/delay_classification/best_delay_classifier.joblib. inference.py should prefer this artifact and its threshold when present; the uncalibrated artifact remains available as a labeled raw-probability fallback."
+}
