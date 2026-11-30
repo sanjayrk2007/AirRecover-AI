@@ -1,0 +1,17 @@
+flight_id,aircraft_id,initial_delay_minutes,initial_delay_after_action_min,action,effective_turnaround_min,available_buffer_min,departure_delay_min,arrival_delay_min,action_cost_inr
+F001,AC001,35,20,initial_disruption_response,0,0.0,20,20,4000
+F002,AC001,0,0,accelerated_ground_handling,35,25.0,0,0,2000
+F003,AC001,0,0,none,45,15.0,0,0,0
+F004,AC001,0,0,none,45,15.0,0,0,0
+F005,AC002,0,0,none,0,0.0,0,0,0
+F006,AC002,0,0,none,45,15.0,0,0,0
+F007,AC002,0,0,none,45,15.0,0,0,0
+F008,AC002,0,0,none,45,15.0,0,0,0
+F009,AC003,55,40,initial_disruption_response,0,0.0,40,40,4000
+F010,AC003,0,0,rapid_turnaround_team,30,30.0,10,10,3000
+F011,AC003,0,0,none,45,15.0,0,0,0
+F012,AC003,0,0,none,45,15.0,0,0,0
+F013,AC004,20,5,initial_disruption_response,0,0.0,5,5,4000
+F014,AC004,0,0,none,45,15.0,0,0,0
+F015,AC004,0,0,none,45,15.0,0,0,0
+F016,AC004,0,0,none,45,15.0,0,0,0

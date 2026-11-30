@@ -239,3 +239,11 @@ models/
 
 # macOS metadata
 .DS_Store
+
+# Large generated evaluation outputs
+reports/level_3/error_analysis/all_q2_predictions.csv
+reports/level_3/error_analysis/misclassified_flights.csv
+reports/level_3/calibration/calibrated_q2_predictions.csv
+reports/level_3/cancellation_history/cancellation_q1_with_history.csv
+reports/level_3/cancellation_history/cancellation_q2_with_history.csv
+reports/level_3/cancellation_history/cancellation_q3_with_history.csv

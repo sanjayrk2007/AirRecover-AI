@@ -1,0 +1,5 @@
+aircraft_id,aircraft_type,home_base,min_turnaround_min
+AC001,A320,DFW,45
+AC002,B737,ORD,45
+AC003,A320,CLT,45
+AC004,B737,MIA,45

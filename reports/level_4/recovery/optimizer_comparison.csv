@@ -1,0 +1,4 @@
+plan,baseline_delay_min,recovered_delay_min,delay_saved_min,delay_reduction_pct,actions_selected,total_cost_inr,cost_per_min_saved_inr,flights_delayed
+no_intervention,215,215,0,0.0,0,0,,9
+manual_plan,215,145,70,32.55813953488372,3,9000,128.57142857142858,6
+exact_optimizer_lambda_0.002,215,75,140,65.11627906976744,5,17000,121.42857142857143,4

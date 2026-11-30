@@ -1,0 +1,17 @@
+flight_id,aircraft_id,initial_delay_after_action_min_baseline,action_baseline,effective_turnaround_min_baseline,available_buffer_min_baseline,departure_delay_min_baseline,arrival_delay_min_baseline,action_cost_inr_baseline,initial_delay_after_action_min_recovery,action_recovery,effective_turnaround_min_recovery,available_buffer_min_recovery,departure_delay_min_recovery,arrival_delay_min_recovery,action_cost_inr_recovery,delay_saved_min
+F001,AC001,35,none,0,0.0,35.0,35.0,0,35,none,0,0.0,35.0,35.0,0,0.0
+F002,AC001,0,none,45,15.0,20.0,20.0,0,0,rapid_turnaround_team,30,30.0,5.0,5.0,3000,15.0
+F003,AC001,0,none,45,15.0,5.0,5.0,0,0,none,45,15.0,0.0,0.0,0,5.0
+F004,AC001,0,none,45,15.0,0.0,0.0,0,0,none,45,15.0,0.0,0.0,0,0.0
+F005,AC002,0,none,0,0.0,0.0,0.0,0,0,none,0,0.0,0.0,0.0,0,0.0
+F006,AC002,0,none,45,15.0,0.0,0.0,0,0,none,45,15.0,0.0,0.0,0,0.0
+F007,AC002,0,none,45,15.0,0.0,0.0,0,0,none,45,15.0,0.0,0.0,0,0.0
+F008,AC002,0,none,45,15.0,0.0,0.0,0,0,none,45,15.0,0.0,0.0,0,0.0
+F009,AC003,55,none,0,0.0,55.0,55.0,0,55,none,0,0.0,55.0,55.0,0,0.0
+F010,AC003,0,none,45,15.0,40.0,40.0,0,0,accelerated_ground_handling,35,25.0,30.0,30.0,2000,10.0
+F011,AC003,0,none,45,15.0,25.0,25.0,0,0,none,45,15.0,15.0,15.0,0,10.0
+F012,AC003,0,none,45,15.0,10.0,10.0,0,0,none,45,15.0,0.0,0.0,0,10.0
+F013,AC004,20,none,0,0.0,20.0,20.0,0,5,initial_disruption_response,0,0.0,5.0,5.0,4000,15.0
+F014,AC004,0,none,45,15.0,5.0,5.0,0,0,none,45,15.0,0.0,0.0,0,5.0
+F015,AC004,0,none,45,15.0,0.0,0.0,0,0,none,45,15.0,0.0,0.0,0,0.0
+F016,AC004,0,none,45,15.0,0.0,0.0,0,0,none,45,15.0,0.0,0.0,0,0.0

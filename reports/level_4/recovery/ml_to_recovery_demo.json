@@ -1,0 +1,23 @@
+{
+  "note": "Synthetic scenario demonstration: ML predictions from 16 BTS Q3 records mapped to synthetic legs.",
+  "deterministic_plan": {
+    "F001": "initial_disruption_response",
+    "F002": "accelerated_ground_handling",
+    "F009": "initial_disruption_response",
+    "F010": "rapid_turnaround_team",
+    "F013": "initial_disruption_response"
+  },
+  "deterministic_delay_min": 75,
+  "deterministic_cost_inr": 17000,
+  "ml_weighted_result": {
+    "selected_plan": {
+      "F001": "initial_disruption_response",
+      "F009": "initial_disruption_response",
+      "F010": "rapid_turnaround_team",
+      "F013": "initial_disruption_response"
+    },
+    "expected_propagated_delay_min": 115.55,
+    "total_cost_inr": 15000,
+    "objective_value": 145.55
+  }
+}

@@ -1,0 +1,6 @@
+plan,baseline_delay_min,recovered_delay_min,delay_saved_min,delay_reduction_pct,actions_selected,total_cost_inr,cost_per_min_saved_inr,flights_delayed,lambda_cost,selected_plan
+lambda_0.0005,215,75,140,65.11627906976744,5,17000,121.42857142857143,4,0.0005,"{'F001': 'initial_disruption_response', 'F002': 'accelerated_ground_handling', 'F009': 'initial_disruption_response', 'F010': 'rapid_turnaround_team', 'F013': 'initial_disruption_response'}"
+lambda_0.001,215,75,140,65.11627906976744,5,17000,121.42857142857143,4,0.001,"{'F001': 'initial_disruption_response', 'F002': 'accelerated_ground_handling', 'F009': 'initial_disruption_response', 'F010': 'rapid_turnaround_team', 'F013': 'initial_disruption_response'}"
+lambda_0.002,215,75,140,65.11627906976744,5,17000,121.42857142857143,4,0.002,"{'F001': 'initial_disruption_response', 'F002': 'accelerated_ground_handling', 'F009': 'initial_disruption_response', 'F010': 'rapid_turnaround_team', 'F013': 'initial_disruption_response'}"
+lambda_0.005,215,105,110,51.162790697674424,3,10000,90.9090909090909,6,0.005,"{'F001': 'initial_disruption_response', 'F009': 'initial_disruption_response', 'F010': 'accelerated_ground_handling'}"
+lambda_0.01,215,160,55,25.581395348837212,1,4000,72.72727272727273,8,0.01,{'F009': 'initial_disruption_response'}
