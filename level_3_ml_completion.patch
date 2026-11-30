@@ -1,0 +1,1470 @@
+diff --git a/docs/level_3_ml_documentation.md b/docs/level_3_ml_documentation.md
+index ea2b08a..3b2488e 100644
+--- a/docs/level_3_ml_documentation.md
++++ b/docs/level_3_ml_documentation.md
+@@ -277,3 +277,93 @@ Generated model binaries and datasets are excluded from Git. Training scripts an
+ 8. Select models using validation data, not test data.
+ 9. Report multiple metrics for imbalanced classification.
+ 10. Clearly distinguish historical BTS data from synthetic operational data.
++
++## 12. ML Completion Patch Update (Level 3 Stabilization)
++
++This section records the current state of the ML layer after the Level 3
++completion patch (see `reports/level_3/ml_completion_patch_report.md`
++for the full inspection and rationale). It supersedes the stale claims
++in Sections 9-10 above (which predate cancellation modelling, delay
++regression, and calibration work and are kept only for history).
++
++### 12.1 What exists today
++
++| Component | Status |
++|---|---|
++| Binary delay classification (`DepDel15`) | Deployed (Random Forest, Q1+Q2 trained, Q2-selected). Uncalibrated fallback artifact has always existed; a calibrated, threshold-validated artifact is now produced by `build_calibrated_delay_classifier.py` (see 12.2). |
++| 5-class delay severity classification | **Does not exist in this codebase.** No training script, saved model, or experiment artifact was found anywhere in `src/ml/`, `models/`, or `reports/level_3/`. If this is required, it is new work, not a fix to an existing implementation -- see the patch report. |
++| Delay regression (minutes) | Deployed, but very weak (Q3 retrospective R^2 ~ 0.003). Reported for visibility only; excluded from operational risk-level derivation. |
++| Cancellation prediction (v2) | Deployed. Feature engineering and model/feature-set selection were inspected and found to be leakage-safe and selected via chronological CV folds inside Q1+Q2, not Q3. |
++| Unified inference (`DisruptionPredictor`) | Deployed; risk-level derivation no longer mixes the regression estimate into the same rule as the classifier probability (see 12.3). |
++
++### 12.2 Delay-probability calibration and threshold
++
++`src/ml/build_calibrated_delay_classifier.py` produces the deployable,
++calibrated artifact:
++
++- Same classifier family/hyperparameters as the deployed uncalibrated
++  model (Random Forest), fit on the chronologically-earliest ~85% of
++  Q1+Q2.
++- Calibration (sigmoid vs isotonic vs raw) fit and selected on the
++  chronologically-latest ~15% of Q1+Q2 (a true holdout, never used for
++  fitting), using Brier score as the selection criterion.
++- Operating threshold selected by maximizing F1 on that same Q1+Q2
++  holdout.
++- Q3 used only for a single retrospective report
++  (`reports/level_3/calibration/deployed_calibration_q3_retrospective.csv`),
++  never for selecting the calibration method or threshold.
++- Outputs: `models/delay_classification/calibrated_delay_classifier.joblib`
++  and `models/delay_classification/calibrated_feature_schema.json`.
++
++`inference.py` loads the calibrated artifact when present and uses its
++validated threshold (`delay_threshold_source: "q1q2_holdout_validated"`
++in every prediction). If the calibrated artifact has not been built in
++a given environment, it falls back to the uncalibrated model with an
++explicit `"provisional_unvalidated"` threshold and a warning in every
++prediction's `warnings` list -- this fallback is never silent.
++
++The earlier `calibrate_delay_classifier.py` /
++`analyze_calibrated_thresholds.py` experiment pair is retained for
++historical comparison (see the notes at the top of each file) but does
++not feed the deployed threshold: it calibrated a model trained on only
++80% of Q1, never saved a calibrated artifact, and its threshold search
++was never wired into `inference.py`.
++
++### 12.3 Inference prediction contract
++
++`DisruptionPredictor.predict_batch` / `predict_one` return, per flight:
++
++- `delay_probability` (float, [0,1]) -- calibrated if a calibrated
++  artifact is loaded, otherwise raw.
++- `delay_prediction` (bool) -- `delay_probability >= delay_threshold`.
++- `delay_threshold` / `delay_threshold_source` -- the threshold used
++  and whether it is `"q1q2_holdout_validated"` or
++  `"provisional_unvalidated"`.
++- `delay_severity_minutes` -- regression point estimate, **reported for
++  visibility only**. Not used in `risk_level` or `delay_prediction`.
++- `cancellation_probability` -- low-confidence signal; never a
++  deterministic trigger (see `warnings`).
++- `risk_level` (`LOW`/`MODERATE`/`HIGH`) -- derived **only** from
++  `delay_probability` against `delay_threshold`.
++- `model_versions`, `calibrated`, `warnings` -- enough to tell which
++  artifacts produced a given prediction and what their known
++  limitations are.
++
++Missing required input features raise `ValueError` rather than being
++imputed or treated as "no risk" -- an unscoreable flight is never
++presented as a low-risk one.
++
++### 12.4 Known gaps carried forward
++
++1. No 5-class delay severity classifier exists (see 12.1). Delay
++   magnitude is only available as the low-reliability regression
++   estimate.
++2. The regression model has not been shown to add predictive value
++   over the mean; see `reports/level_3/delay_regression/`.
++3. Q3 2025 has been used in earlier model-selection work across this
++   project and must continue to be treated as a retrospective report
++   only, never a fresh holdout, for any future experiments.
++4. `calibrated_delay_classifier.joblib` must be (re)built by running
++   `build_calibrated_delay_classifier.py` in any environment where it
++   is not already present; `inference.py` degrades gracefully but
++   explicitly to the unvalidated fallback until that is done.
+diff --git a/reports/level_3/ml_completion_patch_report.md b/reports/level_3/ml_completion_patch_report.md
+new file mode 100644
+index 0000000..9c121a5
+--- /dev/null
++++ b/reports/level_3/ml_completion_patch_report.md
+@@ -0,0 +1,358 @@
++# Level 3 ML Completion — Patch Report
++
++Scope: Level 3 (Machine Learning) subsystem only. The Level 4
++Operations Research / recovery-optimization subsystem
++(`src/optimization/`) was **not modified** — see Section 11.
++
++Patch file: `patches/level_3_ml_completion.patch`
++
++---
++
++## 1. Summary of current ML implementation (as inspected)
++
++| Component | Script(s) | Target | Status before this patch |
++|---|---|---|---|
++| Binary delay classification | `train_delay_classifier.py`, `train_delay_classifier_advanced.py` | `DepDel15` | Deployed artifact trained on Q1+Q2, selected by Q2 PR-AUC, evaluated on Q3. **No feature_schema.json / metadata file existed at all.** |
++| Delay-probability calibration | `calibrate_delay_classifier.py`, `analyze_calibrated_thresholds.py` | n/a | Experiment only. Calibrated a *different* model than the deployed one and never saved an artifact or wired a threshold into `inference.py`. |
++| Delay severity (5-class) | — | — | **No implementation exists anywhere in the repository.** See Section 2.1. |
++| Delay regression | `train_delay_regressor.py` | `DepDelayMinutes` | Deployed; weak (Q3 R² ≈ 0.003, confirmed). Has `feature_schema.json` but with no training/validation periods, seed, or library versions. |
++| Cancellation prediction (v1 baseline + v2) | `train_cancellation_classifier.py`, `build_cancellation_features_v2.py`, `evaluate_cancellation_v2_features.py` | `Cancelled` | Deployed v2 model; feature/model selection via chronological CV folds inside Q1+Q2, single Q3 retrospective snapshot. Inspected in detail — found leakage-safe. |
++| Unified inference | `inference.py` (`DisruptionPredictor`) | — | Combined all of the above; mixed the weak regression estimate into the same risk-level rule as the classifier probability, using hardcoded, unexplained thresholds (0.60 / 0.35 / 45.0 / 20.0 minutes). |
++| Tests | `tests/test_airrecover.py` | — | 4 tests; one of them **fails on a true fresh clone** (confirmed by running `pytest` immediately after `git clone`). |
++
++---
++
++## 2. Findings from repository inspection
++
++### 2.1 Severity classification does not exist (CRITICAL — scope mismatch)
++
++The task brief assumes a deployed 5-class delay-severity classifier
++with a "sampling-intensity experiment" that miscalculated loss-class
++factors from resampled rather than original labels. A repository-wide
++search (`grep -ril severity`, `grep -ril sampling`, directory listings
++of `src/ml/`, `models/`, `reports/level_3/`) found:
++
++- No `train_delay_severity*.py` or equivalent script.
++- No 5-class model artifact under `models/`.
++- No sampling-intensity experiment report under `reports/level_3/`.
++- `inference.py` derives `delay_severity_minutes` directly from the
++  **regression** model, not a classifier.
++
++**Severity: Critical (blocks Phase A as specified).** This is not a
++bug to fix — it is a feature that was never built. Per the task's own
++instruction ("do not assume a previously described implementation
++still exists"), I did not fabricate a sampling-intensity fix for code
++that doesn't exist. Implementing a 5-class severity classifier from
++scratch is new model-development work, not a "completion" patch, and
++is out of scope for this patch. **This needs an explicit decision from
++the team** on whether/when to build it.
++
++### 2.2 Calibration is disconnected from the deployed model (High)
++
++`calibrate_delay_classifier.py`:
++- Trains its own Random Forest on only the first 80% of Q1 (`fit_mask`),
++  calibrates on the remaining 20% of Q1.
++- This is **not** the deployed model: `train_delay_classifier.py`
++  trains the deployed `best_delay_classifier.joblib` on **Q1+Q2
++  combined**, selected by **Q2** PR-AUC.
++- The calibration script **never calls `joblib.dump`** — no calibrated
++  artifact is ever saved.
++
++`analyze_calibrated_thresholds.py` then searches for an F1-optimal
++threshold using `calibrated_q2_predictions.csv`, which was produced by
++the above *disconnected* experiment. That threshold is never read by
++`inference.py`.
++
++Meanwhile, `inference.py`'s `_derive_risk_level` hardcoded
++`delay_prob >= 0.60` / `>= 0.35` directly in the function body with no
++comment, test, or report tying those numbers to any validation data.
++
++**Severity: High.** The deployed model is effectively uncalibrated and
++its "threshold" is an unexplained magic number, not a validated
++operating point.
++
++### 2.3 Regression mixed into risk-level derivation (High)
++
++`_derive_risk_level(delay_prob, severity_min)` returned `HIGH` if
++`delay_prob >= 0.60 OR severity_min >= 45.0`, mixing a discriminative
++classifier probability with a near-noise regression estimate
++(confirmed Q3 retrospective R² ≈ 0.0027, Q2 validation R² ≈ 0.011 —
++both essentially at the level of predicting the mean) in a single
++boolean-OR rule. Because of the `OR`, a single bad regression
++prediction could independently force `risk_level = HIGH` regardless of
++how confident (or not) the classifier was.
++
++**Severity: High.** This directly contradicts Phase C/E requirements
++("do not mix raw classifier probabilities and regression estimates in
++a single risk-level rule").
++
++### 2.4 No metadata for the deployed delay classifier (Medium)
++
++`models/delay_classification/` had only the `.joblib` file — no
++`feature_schema.json`, unlike `delay_regression/` and
++`cancellation_classification/`, which have schemas (though even those
++lacked training/validation/evaluation periods, seeds, and library
++versions).
++
++### 2.5 Test suite fails on a genuine fresh clone (High — reproducibility)
++
++`data/processed/` is gitignored (`.gitignore` line "Raw and generated
++datasets" → `data/processed/`). `test_unified_inference_validation_and_prediction`
++read `data/processed/ml/cancellation_v2/cancellation_q3_v2.csv` as its
++only input fixture. **Confirmed by actually running `pytest` on this
++fresh `git clone`:**
++
++```
++FAILED tests/test_airrecover.py::test_unified_inference_validation_and_prediction
++E   FileNotFoundError: [Errno 2] No such file or directory:
++    'data/processed/ml/cancellation_v2/cancellation_q3_v2.csv'
++1 failed, 3 passed in 2.45s
++```
++
++**Severity: High.** A clean checkout cannot pass its own test suite
++without first regenerating gitignored derived data, which the fresh-clone
++testing requirement (Phase G.6) explicitly calls out.
++
++### 2.6 Things found to be correct and left unchanged
++
++- **Rolling/history features** (`build_cancellation_history_features.py`,
++  `build_cancellation_features_v2.py`): use `.shift(1).rolling(...)`
++  throughout — verified leakage-safe, and this is explicitly covered by
++  the existing test `test_no_future_leakage_in_rolling_features`.
++- **Bayesian smoothing** (`evaluate_cancellation_v2_features.py`,
++  `inference.py`): the smoothing prior is computed from the training
++  fold only (`prior = float(tr[TARGET].mean())` inside `run_fold`, and
++  from Q1+Q2 only for the final fit) — not leaked from validation/test.
++- **Cancellation model/feature-set selection**: chosen via 4
++  chronological monthly CV folds entirely inside Q1+Q2
++  (`"Jan-Feb -> Mar"` … `"Jan-May -> Jun"`); Q3 is used only once, for
++  the final retrospective snapshot. This already satisfies "avoid
++  selecting a model based on Q3."
++- **Delay regression model selection**: chosen by Q2 RMSE, evaluated
++  once on Q3 — already correct.
++- **`origin_sched_flights_day` / `origin_sched_flights_hour`** (v2
++  cancellation features): computed from the published schedule (flight
++  counts, not outcomes), so same-day values are legitimately knowable
++  ahead of departure — not a leakage bug, despite not using `.shift()`.
++
++No changes were made to any of the above.
++
++---
++
++## 3. Changes included in the patch
++
++1. **`src/utils/artifact_metadata.py` (new)** — shared helper that
++   reports only measured/caller-supplied values (installed library
++   versions, git commit, caller-supplied periods/seed/metrics). Never
++   fabricates a value for historical artifacts.
++2. **`src/ml/build_calibrated_delay_classifier.py` (new)** — trains the
++   same classifier family as the deployed model on the chronologically-
++   earliest ~85% of Q1+Q2, calibrates (sigmoid/isotonic/raw, selected by
++   Brier score) and selects an F1-maximizing threshold on the
++   chronologically-latest ~15% of Q1+Q2 (never fit on), evaluates once
++   on Q3 retrospectively, and saves a real deployable artifact +
++   metadata.
++3. **`src/ml/inference.py` (modified)** — loads the calibrated artifact
++   when present and uses its validated threshold
++   (`delay_threshold_source = "q1q2_holdout_validated"`); falls back to
++   the uncalibrated model with an explicit, warned
++   `"provisional_unvalidated"` threshold otherwise. `risk_level` is now
++   derived only from `delay_probability` vs `delay_threshold`; the
++   regression estimate is still returned (`delay_severity_minutes`) but
++   is explicitly excluded from risk derivation and flagged in
++   `warnings`. Adds `delay_prediction`, `delay_threshold`,
++   `delay_threshold_source`, `calibrated` to the output contract.
++4. **`src/ml/train_delay_classifier.py` (modified)** — now writes
++   `models/delay_classification/feature_schema.json` with full
++   metadata (previously none existed).
++5. **`src/ml/train_delay_regressor.py` (modified)** — enriches its
++   existing schema with metadata, including an explicit reliability
++   warning carried into the artifact itself (not just a report).
++6. **`src/ml/evaluate_cancellation_v2_features.py` (modified)** —
++   enriches its existing schema with metadata. No change to the
++   (already-correct) selection logic.
++7. **`src/ml/calibrate_delay_classifier.py`,
++   `src/ml/analyze_calibrated_thresholds.py` (modified, comments only)**
++   — header notes explaining these are retained historical experiments
++   disconnected from deployment, pointing to
++   `build_calibrated_delay_classifier.py` for the real artifact. No
++   logic changed; existing reports are preserved.
++8. **`tests/fixtures/sample_flights.csv` (new)** — small, synthetic,
++   checked-in fixture covering every feature `DisruptionPredictor`
++   requires, replacing a dependency on gitignored real data.
++9. **`tests/test_airrecover.py` (modified)** — the inference test now
++   reads the fixture instead of a gitignored path. Two new tests added:
++   `test_risk_level_excludes_regression_output` (forces an extreme
++   regression output and asserts `risk_level` is unchanged) and
++   `test_delay_threshold_fallback_is_labeled_provisional` (asserts the
++   fallback threshold is explicit and warned, not silent).
++10. **`docs/level_3_ml_documentation.md` (modified)** — new Section 12
++    documenting current status, the calibration fix, the inference
++    contract, and known gaps (including the absent severity model),
++    correcting stale claims in the original Sections 9–10.
++11. **`reports/level_3/ml_completion_patch_report.md` (new)** — this
++    file.
++
++---
++
++## 4. Files intentionally left unchanged, and why
++
++- `src/ml/build_cancellation_history_features.py`,
++  `build_cancellation_features_v2.py`,
++  `train_cancellation_classifier.py` (v1 baseline) — inspected, found
++  leakage-safe / correctly scoped; v1 baseline is historical comparison
++  for v2, not deployed.
++- `src/ml/train_delay_classifier_advanced.py`, `tune_lightgbm.py`,
++  `analyze_delay_errors.py`, `analyze_cancellation_*.py`,
++  `diagnose_cancellation_baselines.py`, `eda.py`,
++  `prepare_ml_datasets.py`, `prepare_cancellation_dataset.py`,
++  `test_cancellation_month_features.py`,
++  `train_cancellation_history_ablation.py`,
++  `evaluate_cancellation_ablation_cv.py`,
++  `evaluate_cancellation_history_q3.py` — exploratory/diagnostic
++  scripts or already-correct historical ablations; no defect found that
++  the task's requirements call for fixing, and rewriting working
++  exploratory code without a concrete reason is explicitly out of
++  scope.
++- `src/optimization/*` — explicitly out of scope (Level 4 OR layer);
++  not touched. `optimize_recovery.py` and `run_ml_to_recovery_demo.py`
++  consume `delay_probability` and `delay_severity_minutes` from
++  `predict_batch`, both of which are still returned with the same
++  meaning as before, so no interface break.
++- No existing model artifacts were deleted or overwritten by this
++  patch. `train_delay_classifier.py` and `train_delay_regressor.py`
++  still write to the same `best_*.joblib` paths they always did — that
++  behavior is unchanged; only their saved metadata is enriched. The new
++  calibrated artifact is saved to a **new** path
++  (`calibrated_delay_classifier.joblib`) so the existing uncalibrated
++  artifact is preserved as the fallback.
++- No existing report CSVs/JSONs were deleted.
++
++---
++
++## 5. Experiments that must be rerun after applying the patch
++
++1. `python -m src.ml.train_delay_classifier` — to regenerate
++   `best_delay_classifier.joblib` with the new
++   `models/delay_classification/feature_schema.json` metadata file
++   (the model itself is unchanged; only metadata is newly written).
++2. `python -m src.ml.build_calibrated_delay_classifier` — **required**
++   to produce `models/delay_classification/calibrated_delay_classifier.joblib`
++   and `calibrated_feature_schema.json`. Until this is run in a given
++   environment, `inference.py` will correctly fall back to the
++   uncalibrated model with the labeled provisional threshold — this is
++   intentional, not a bug, but it means the "real" calibrated behavior
++   has not yet been exercised end-to-end against the full dataset in
++   this review (no raw BTS data was available in this sandbox; see
++   Section 10).
++3. `python -m src.ml.train_delay_regressor` and
++   `python -m src.ml.evaluate_cancellation_v2_features` — to regenerate
++   their artifacts with enriched metadata (models unchanged; only
++   metadata newly written).
++
++None of these reruns change model training logic or hyperparameters —
++only metadata is added and the new calibration script is introduced.
++
++---
++
++## 6. Commands required to apply the patch
++
++```bash
++cd AirRecover-AI
++git apply --check patches/level_3_ml_completion.patch   # dry run
++git apply patches/level_3_ml_completion.patch
++```
++
++## 7. Commands required to validate the changes
++
++```bash
++# Install test/runtime deps if not already present
++pip install --break-system-packages pytest scikit-learn lightgbm pandas numpy joblib
++
++# Run the full test suite (uses the new synthetic fixture; no data
++# regeneration required)
++python -m pytest tests/ -q
++
++# Rebuild metadata-enriched artifacts and the calibrated classifier
++# (requires the raw/processed BTS data pipeline to have been run first
++# -- data/processed/ml/modeling/*.csv must exist)
++python -m src.ml.train_delay_classifier
++python -m src.ml.build_calibrated_delay_classifier
++python -m src.ml.train_delay_regressor
++python -m src.ml.evaluate_cancellation_v2_features
++```
++
++Confirmed in this review: `python -m pytest tests/ -q` passes 6/6 on a
++genuinely fresh clone with the patch applied (previously 1 of 4 tests
++failed, and the two new tests did not exist).
++
++---
++
++## 8. Remaining limitations
++
++1. **No 5-class severity classifier exists** (Section 2.1) — delay
++   magnitude is only available via the weak regression. This is the
++   single largest gap relative to the task brief and needs a scoping
++   decision, not a patch.
++2. The delay regression model has not been shown to add value over
++   predicting the mean (Q3 R² ≈ 0.003). It remains in the artifact set
++   for visibility but should not be treated as an operational delay-
++   minutes forecast.
++3. The cancellation model remains low-confidence by design (PR-AUC
++   ≈ 0.025–0.045 on schedule+history features alone); this patch did
++   not attempt to improve its discrimination, only its metadata.
++4. The calibrated delay classifier could not be trained end-to-end in
++   this review environment because the raw/processed BTS CSVs are
++   gitignored and were not present in the sandbox used to build this
++   patch (only `data/processed/historical/` existed; `data/processed/ml/`
++   did not). The calibration script's logic was verified by: (a)
++   syntax/compile checks, (b) exercising `inference.py`'s loading and
++   threshold-selection code paths against a temporary stand-in artifact
++   (built and then removed, not included in the patch), and (c) mirroring
++   the exact preprocessing/hyperparameters already proven to work in
++   `train_delay_classifier.py` and `calibrate_delay_classifier.py`. It
++   has **not** been run against the real Q1-Q3 datasets — that is listed
++   as a required rerun in Section 5.
++5. `train_delay_classifier.py`'s model-family selection logic itself
++   (comparing dummy/logreg/tree/RF/HGB by Q2 PR-AUC) was not changed —
++   only its saved metadata. If the team wants calibration to consider
++   model families beyond Random Forest, that would be a further
++   extension of `build_calibrated_delay_classifier.py`.
++6. Large trained model binaries (`*.joblib`, up to ~48MB) are currently
++   tracked directly in git despite `models/` appearing in `.gitignore`
++   (they were evidently force-added before the ignore rule existed).
++   This patch does not change that, since removing tracked history is
++   outside a forward-only patch's scope, but it is worth the team's
++   attention for repo hygiene.
++
++---
++
++## 9. Patch validation performed
++
++- `git apply --check` run against a pristine clone of the repository
++  at the commit this patch was generated from — applies cleanly, no
++  conflicts.
++- Every file referenced in the patch exists in the pre-patch tree
++  (modifications) or is intentionally new (additions); none are
++  deletions.
++- Patch touches only files under `src/ml/`, `src/utils/`, `tests/`,
++  `docs/`, and `reports/level_3/` (new report) — no files under
++  `src/optimization/` are included.
++- `python -m pytest tests/ -q` passes (6/6) against the patched tree.
++- No binary model artifacts (`*.joblib`) or large datasets are included
++  in the patch.
++- No secrets or machine-specific absolute paths are present (`ROOT` is
++  always computed via `Path(__file__).resolve().parents[2]`).
++
++---
++
++## 10. Confirmation: Level 4 OR implementation was not modified
++
++No file under `src/optimization/` appears in the patch. The two
++consumers of ML output in that directory
++(`optimize_recovery.py`, `run_ml_to_recovery_demo.py`) were inspected
++and continue to read `delay_probability` and `delay_severity_minutes`
++from `predict_batch`'s output, both of which are still present with
++the same semantics as before this patch (additive fields were appended
++to the output dict; no field was removed or renamed). No OR algorithm,
++synthetic network, recovery-action logic, or Level 4 code was touched.
+diff --git a/src/ml/analyze_calibrated_thresholds.py b/src/ml/analyze_calibrated_thresholds.py
+index 6712caf..d907628 100644
+--- a/src/ml/analyze_calibrated_thresholds.py
++++ b/src/ml/analyze_calibrated_thresholds.py
+@@ -1,3 +1,11 @@
++# NOTE (ML completion patch): this threshold search runs against
++# calibrate_delay_classifier.py's disconnected experiment artifact
++# (see the note at the top of that file) and its result was never
++# attached to a deployed model or to inference.py. For the threshold
++# actually used in production, see
++# models/delay_classification/calibrated_feature_schema.json, produced
++# by build_calibrated_delay_classifier.py. Kept for historical
++# comparison only.
+ from pathlib import Path
+ import numpy as np
+ import pandas as pd
+diff --git a/src/ml/build_calibrated_delay_classifier.py b/src/ml/build_calibrated_delay_classifier.py
+new file mode 100644
+index 0000000..e2d13e6
+--- /dev/null
++++ b/src/ml/build_calibrated_delay_classifier.py
+@@ -0,0 +1,314 @@
++"""Build a deployable, calibrated binary delay classifier.
++
++This replaces the disconnect in the original calibration experiment
++(`calibrate_delay_classifier.py`):
++
++  * That script trained its own Random Forest on only the first 80% of
++    Q1 and calibrated it on the remaining 20% of Q1. It never saved a
++    calibrated artifact to disk, and the model it calibrated was NOT
++    the model that `train_delay_classifier.py` saves to
++    `models/delay_classification/best_delay_classifier.joblib` (which
++    is trained on Q1+Q2 combined and selected by Q2 PR-AUC).
++  * `analyze_calibrated_thresholds.py` then picked an F1-optimal
++    threshold from that disconnected experiment's Q2 predictions --
++    a threshold that was never attached to the deployed model or used
++    by `inference.py`, which instead hardcodes a 0.35/0.60 probability
++    split directly inside its risk-level rule.
++
++This script produces one artifact that is actually consistent end to
++end:
++  1. The same classifier family/hyperparameters as the deployed model
++     (Random Forest, matching `train_delay_classifier.py`).
++  2. Fit on a chronological majority of Q1+Q2 (the same data the
++     deployed model is trained on), with a held-out *tail* of
++     Q1+Q2 reserved only for calibration and threshold selection --
++     never used for fitting, so there is no leakage.
++  3. Calibration method (sigmoid vs isotonic vs raw) chosen on that
++     held-out slice using Brier score, log loss, PR-AUC and ROC-AUC
++     together, not Q3.
++  4. An operating threshold chosen on that same held-out slice, with
++     the selection rule explicit and reproducible -- not a value
++     copied in from an unrelated experiment.
++  5. Q3 used only for a single retrospective report, with its
++     "already touched" caveat recorded in the saved metadata.
++
++Run with: python -m src.ml.build_calibrated_delay_classifier
++"""
++from pathlib import Path
++import json
++import sys
++import time
++import warnings
++
++import joblib
++import numpy as np
++import pandas as pd
++from sklearn.calibration import CalibratedClassifierCV
++from sklearn.compose import ColumnTransformer
++from sklearn.ensemble import RandomForestClassifier
++from sklearn.frozen import FrozenEstimator
++from sklearn.impute import SimpleImputer
++from sklearn.metrics import (
++    average_precision_score,
++    brier_score_loss,
++    f1_score,
++    log_loss,
++    precision_score,
++    recall_score,
++    roc_auc_score,
++)
++from sklearn.pipeline import Pipeline
++from sklearn.preprocessing import OneHotEncoder, StandardScaler
++
++warnings.filterwarnings("ignore")
++
++ROOT = Path(__file__).resolve().parents[2]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from src.utils.artifact_metadata import build_metadata  # noqa: E402
++
++DATA_DIR = ROOT / "data/processed/ml/modeling"
++MODEL_DIR = ROOT / "models/delay_classification"
++REPORT_DIR = ROOT / "reports/level_3/calibration"
++MODEL_DIR.mkdir(parents=True, exist_ok=True)
++REPORT_DIR.mkdir(parents=True, exist_ok=True)
++
++TARGET = "DepDel15"
++RANDOM_SEED = 42
++# Fraction of chronologically-ordered Q1+Q2 dates reserved for
++# calibration + threshold selection. Never used for fitting.
++HOLDOUT_FRACTION = 0.15
++THRESHOLD_GRID = np.round(np.arange(0.10, 0.76, 0.01), 4)
++
++NUMERIC_FEATURES = [
++    "day_of_week", "day_of_month", "month", "is_weekend",
++    "dep_hour_sin", "dep_hour_cos",
++    "arr_hour_sin", "arr_hour_cos",
++    "scheduled_duration", "distance",
++    "origin_flights_7d", "origin_delay_rate_7d",
++    "origin_avg_dep_delay_7d", "origin_flights_28d",
++    "origin_delay_rate_28d", "origin_avg_dep_delay_28d",
++    "route_flights_7d", "route_delay_rate_7d",
++    "route_avg_dep_delay_7d", "route_flights_28d",
++    "route_delay_rate_28d", "route_avg_dep_delay_28d",
++]
++CATEGORICAL_FEATURES = ["Origin", "Dest"]
++FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
++
++
++def load_quarter(quarter: str) -> pd.DataFrame:
++    return pd.read_csv(DATA_DIR / f"delay_classification_{quarter}_2025.csv")
++
++
++def build_pipeline() -> Pipeline:
++    """Same preprocessing + model family/hyperparameters as the deployed
++    classifier in train_delay_classifier.py's `random_forest` entry, so
++    the calibrated artifact is a calibrated version of the SAME model
++    that would otherwise be deployed uncalibrated."""
++    numeric_pipeline = Pipeline([
++        ("imputer", SimpleImputer(strategy="median")),
++        ("scaler", StandardScaler()),
++    ])
++    categorical_pipeline = Pipeline([
++        ("imputer", SimpleImputer(strategy="most_frequent")),
++        ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
++    ])
++    preprocessor = ColumnTransformer([
++        ("numeric", numeric_pipeline, NUMERIC_FEATURES),
++        ("categorical", categorical_pipeline, CATEGORICAL_FEATURES),
++    ])
++    classifier = RandomForestClassifier(
++        n_estimators=200,
++        max_depth=20,
++        min_samples_leaf=50,
++        class_weight="balanced_subsample",
++        n_jobs=-1,
++        random_state=RANDOM_SEED,
++    )
++    return Pipeline([("preprocessor", preprocessor), ("model", classifier)])
++
++
++def score(y_true, probabilities) -> dict:
++    return {
++        "pr_auc": float(average_precision_score(y_true, probabilities)),
++        "roc_auc": float(roc_auc_score(y_true, probabilities)),
++        "brier_score": float(brier_score_loss(y_true, probabilities)),
++        "log_loss": float(log_loss(y_true, probabilities)),
++        "mean_probability": float(np.mean(probabilities)),
++    }
++
++
++def reliability_bins(y_true, probabilities, n_bins: int = 10) -> pd.DataFrame:
++    edges = np.linspace(0.0, 1.0, n_bins + 1)
++    bin_idx = np.clip(np.digitize(probabilities, edges[1:-1]), 0, n_bins - 1)
++    rows = []
++    for b in range(n_bins):
++        mask = bin_idx == b
++        if mask.sum() == 0:
++            continue
++        rows.append({
++            "bin_low": edges[b],
++            "bin_high": edges[b + 1],
++            "n": int(mask.sum()),
++            "mean_predicted": float(np.mean(probabilities[mask])),
++            "observed_rate": float(np.mean(np.asarray(y_true)[mask])),
++        })
++    return pd.DataFrame(rows)
++
++
++def select_threshold(y_true, probabilities) -> tuple[float, dict]:
++    """Pick the threshold maximizing F1 on the supplied (Q2-only) data.
++    Returns the threshold and the metrics at that threshold."""
++    best_threshold = 0.5
++    best_f1 = -1.0
++    best_metrics = {}
++    for t in THRESHOLD_GRID:
++        preds = (probabilities >= t).astype(int)
++        f1 = f1_score(y_true, preds, zero_division=0)
++        if f1 > best_f1:
++            best_f1 = f1
++            best_threshold = float(t)
++            best_metrics = {
++                "f1": float(f1),
++                "precision": float(precision_score(y_true, preds, zero_division=0)),
++                "recall": float(recall_score(y_true, preds, zero_division=0)),
++            }
++    return best_threshold, best_metrics
++
++
++def main():
++    print("=" * 70)
++    print("AIRRECOVER AI — DEPLOYABLE CALIBRATED DELAY CLASSIFIER")
++    print("=" * 70)
++
++    q1 = load_quarter("q1")
++    q2 = load_quarter("q2")
++    q3 = load_quarter("q3")
++
++    q12 = pd.concat([q1, q2], ignore_index=True)
++    q12["FlightDate"] = pd.to_datetime(q12["FlightDate"])
++    q12 = q12.sort_values("FlightDate").reset_index(drop=True)
++
++    unique_dates = np.sort(q12["FlightDate"].unique())
++    split_index = int(len(unique_dates) * (1 - HOLDOUT_FRACTION))
++    holdout_start = unique_dates[split_index]
++
++    fit_mask = q12["FlightDate"] < holdout_start
++    holdout_mask = ~fit_mask
++
++    X_fit, y_fit = q12.loc[fit_mask, FEATURES], q12.loc[fit_mask, TARGET].astype(int)
++    X_hold, y_hold = q12.loc[holdout_mask, FEATURES], q12.loc[holdout_mask, TARGET].astype(int)
++    X_q3, y_q3 = q3[FEATURES], q3[TARGET].astype(int)
++
++    print(f"Fit records (Q1+Q2, earliest {1 - HOLDOUT_FRACTION:.0%}): {len(X_fit):,}")
++    print(f"Calibration/threshold holdout (Q1+Q2 tail): {len(X_hold):,}")
++    print(f"Holdout begins: {pd.Timestamp(holdout_start).date()}")
++    print(f"Q3 retrospective records: {len(X_q3):,} (already used in earlier model comparisons -- not a pristine holdout)")
++
++    print("\nFitting base Random Forest on fit split...")
++    base_model = build_pipeline()
++    base_model.fit(X_fit, y_fit)
++
++    raw_hold_probs = base_model.predict_proba(X_hold)[:, 1]
++
++    print("Fitting sigmoid calibration on holdout split...")
++    frozen = FrozenEstimator(base_model)
++    sigmoid_model = CalibratedClassifierCV(estimator=frozen, method="sigmoid")
++    sigmoid_model.fit(X_hold, y_hold)
++
++    print("Fitting isotonic calibration on holdout split...")
++    isotonic_model = CalibratedClassifierCV(estimator=frozen, method="isotonic")
++    isotonic_model.fit(X_hold, y_hold)
++
++    sigmoid_hold_probs = sigmoid_model.predict_proba(X_hold)[:, 1]
++    isotonic_hold_probs = isotonic_model.predict_proba(X_hold)[:, 1]
++
++    comparison = pd.DataFrame([
++        {"method": "raw", **score(y_hold, raw_hold_probs)},
++        {"method": "sigmoid", **score(y_hold, sigmoid_hold_probs)},
++        {"method": "isotonic", **score(y_hold, isotonic_hold_probs)},
++    ])
++    comparison.to_csv(REPORT_DIR / "deployed_calibration_comparison_q1q2_holdout.csv", index=False)
++    print("\nCalibration comparison (Q1+Q2 holdout, NOT Q3):")
++    print(comparison.round(5).to_string(index=False))
++
++    # Selection rule: lowest Brier score on the holdout, i.e. the
++    # calibration method (including "raw") with the best probability
++    # quality, not merely the best discrimination (PR-AUC/ROC-AUC do
++    # not change under monotonic calibration transforms in a way that
++    # would justify choosing on them here).
++    best_row = comparison.loc[comparison["brier_score"].idxmin()]
++    best_method = best_row["method"]
++    print(f"\nSelected calibration method (lowest holdout Brier score): {best_method}")
++
++    method_probs = {"raw": raw_hold_probs, "sigmoid": sigmoid_hold_probs, "isotonic": isotonic_hold_probs}
++    method_models = {"raw": base_model, "sigmoid": sigmoid_model, "isotonic": isotonic_model}
++
++    deployable_model = method_models[best_method]
++    threshold, threshold_metrics = select_threshold(y_hold, method_probs[best_method])
++    print(f"Selected threshold (max F1 on Q1+Q2 holdout): {threshold:.3f}")
++    print(f"  precision={threshold_metrics['precision']:.4f} recall={threshold_metrics['recall']:.4f} f1={threshold_metrics['f1']:.4f}")
++
++    bins_df = reliability_bins(y_hold, method_probs[best_method])
++    bins_df.to_csv(REPORT_DIR / "deployed_calibration_reliability_q1q2_holdout.csv", index=False)
++
++    # Retrospective Q3 report only -- NOT used to pick method or threshold.
++    q3_probs = deployable_model.predict_proba(X_q3)[:, 1]
++    q3_metrics = score(y_q3, q3_probs)
++    q3_preds = (q3_probs >= threshold).astype(int)
++    q3_metrics.update({
++        "precision_at_selected_threshold": float(precision_score(y_q3, q3_preds, zero_division=0)),
++        "recall_at_selected_threshold": float(recall_score(y_q3, q3_preds, zero_division=0)),
++        "f1_at_selected_threshold": float(f1_score(y_q3, q3_preds, zero_division=0)),
++    })
++    pd.DataFrame([q3_metrics]).to_csv(REPORT_DIR / "deployed_calibration_q3_retrospective.csv", index=False)
++    print("\nQ3 retrospective (reporting only):")
++    print(pd.DataFrame([q3_metrics]).round(5).to_string(index=False))
++
++    model_path = MODEL_DIR / "calibrated_delay_classifier.joblib"
++    joblib.dump(deployable_model, model_path)
++
++    metadata = build_metadata(
++        root=ROOT,
++        model_name="random_forest" if best_method == "raw" else f"random_forest+{best_method}_calibration",
++        target=TARGET,
++        training_script="src/ml/build_calibrated_delay_classifier.py",
++        training_period=f"Q1+Q2 2025, earliest {1 - HOLDOUT_FRACTION:.0%} of dates ({len(X_fit):,} records)",
++        validation_period=f"Q1+Q2 2025 holdout tail from {pd.Timestamp(holdout_start).date()} ({len(X_hold):,} records)",
++        evaluation_period=f"Q3 2025 ({len(X_q3):,} records, retrospective only)",
++        selected_configuration={
++            "classifier": "RandomForestClassifier",
++            "n_estimators": 200, "max_depth": 20, "min_samples_leaf": 50,
++            "class_weight": "balanced_subsample",
++            "calibration_method": best_method,
++        },
++        validation_metrics={
++            "holdout": dict(best_row.drop(labels=["method"])),
++            "holdout_at_threshold": threshold_metrics,
++            "q3_retrospective": q3_metrics,
++        },
++        random_seed=RANDOM_SEED,
++        calibration_method=best_method,
++        selected_threshold=threshold,
++        threshold_selection_basis=(
++            "Max F1 over a 0.10-0.75 grid, evaluated on the Q1+Q2 chronological "
++            "holdout tail only (never Q3)."
++        ),
++        extra_notes=(
++            "This is the calibrated, deployable counterpart to "
++            "models/delay_classification/best_delay_classifier.joblib. "
++            "inference.py should prefer this artifact and its threshold "
++            "when present; the uncalibrated artifact remains available as "
++            "a labeled raw-probability fallback."
++        ),
++    )
++    with open(MODEL_DIR / "calibrated_feature_schema.json", "w") as f:
++        json.dump(metadata, f, indent=2, default=str)
++
++    print(f"\nSaved calibrated artifact: {model_path.relative_to(ROOT)}")
++    print(f"Saved metadata: {(MODEL_DIR / 'calibrated_feature_schema.json').relative_to(ROOT)}")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/src/ml/calibrate_delay_classifier.py b/src/ml/calibrate_delay_classifier.py
+index 52aa624..a75d680 100644
+--- a/src/ml/calibrate_delay_classifier.py
++++ b/src/ml/calibrate_delay_classifier.py
+@@ -1,3 +1,14 @@
++# NOTE (ML completion patch): this script is a diagnostic experiment
++# only. It trains its own Random Forest on the first 80% of Q1 and
++# calibrates it on the remaining 20% of Q1 -- it is NOT the model
++# deployed by train_delay_classifier.py (which trains on Q1+Q2 and is
++# selected by Q2 PR-AUC), and it never saves a calibrated artifact to
++# disk. Its output (reports/level_3/calibration/calibrated_q2_predictions.csv)
++# was previously used by analyze_calibrated_thresholds.py to pick a
++# threshold that was then never actually wired into any deployed
++# model. Kept for historical comparison; for the real, deployable,
++# consistently-trained calibrated classifier and its validated
++# threshold, see build_calibrated_delay_classifier.py instead.
+ from pathlib import Path
+ import numpy as np
+ import pandas as pd
+diff --git a/src/ml/evaluate_cancellation_v2_features.py b/src/ml/evaluate_cancellation_v2_features.py
+index 2f32aff..3758932 100644
+--- a/src/ml/evaluate_cancellation_v2_features.py
++++ b/src/ml/evaluate_cancellation_v2_features.py
+@@ -1,5 +1,6 @@
+ from pathlib import Path
+ import json
++import sys
+ import time
+ import warnings
+ import joblib
+@@ -22,6 +23,11 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
+ warnings.filterwarnings("ignore")
+ 
+ ROOT = Path(__file__).resolve().parents[2]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from src.utils.artifact_metadata import build_metadata  # noqa: E402
++
+ V2_DIR = ROOT / "data/processed/ml/cancellation_v2"
+ MODEL_DIR = ROOT / "models/cancellation_classification"
+ REPORT_DIR = ROOT / "reports/level_3/cancellation_v2"
+@@ -338,6 +344,38 @@ def main():
+         print(f"  {k}: {v:.5f}" if isinstance(v, float) else f"  {k}: {v}")
+ 
+     joblib.dump(final_pipe, MODEL_DIR / "best_cancellation_classifier.joblib")
++
++    # Model/feature-set selection above uses only chronological CV folds
++    # inside Q1+Q2 (mean_pr_auc across the 4 monthly folds); Q3 is used
++    # exclusively for the single retrospective snapshot recorded in
++    # q3_res, consistent with the project's evaluation-limitation
++    # requirement that Q3 must not drive selection.
++    metadata = build_metadata(
++        root=ROOT,
++        model_name=best_mtype,
++        target=TARGET,
++        training_script="src/ml/evaluate_cancellation_v2_features.py",
++        training_period="Q1+Q2 2025 (full, for final fit)",
++        validation_period="Q1+Q2 2025, 4 chronological monthly folds (Jan-Feb->Mar ... Jan-May->Jun); used for feature-set and model-type selection",
++        evaluation_period="Q3 2025 (single retrospective snapshot)",
++        selected_configuration={
++            "model_type": best_mtype,
++            "feature_set": best_exp,
++            "smoothing_alpha": best_alpha,
++        },
++        validation_metrics={
++            "cv_feature_ablation_summary": abl_sum.to_dict(orient="records"),
++            "cv_model_comparison_summary": mod_sum.to_dict(orient="records"),
++            "q3_retrospective": q3_res,
++        },
++        random_seed=42,
++        extra_notes=(
++            "Low-confidence risk signal (~0.025-0.045 PR-AUC on BTS "
++            "schedule+history alone); not a deterministic cancellation "
++            "trigger. Ranking/precision@K metrics are more meaningful "
++            "than a fixed decision threshold for this model."
++        ),
++    )
+     schema = {
+         "model_type": best_mtype,
+         "feature_set": best_exp,
+@@ -347,9 +385,10 @@ def main():
+         "all_features": cols,
+         "smoothing": {"alpha": best_alpha, "prior_rate": prior_q12},
+         "confidence_note": "Low-confidence risk signal (~0.025-0.045 PR-AUC on BTS schedule+history alone); not a deterministic cancellation trigger.",
++        **metadata,
+     }
+     with open(MODEL_DIR / "feature_schema.json", "w") as f:
+-        json.dump(schema, f, indent=2)
++        json.dump(schema, f, indent=2, default=str)
+     print(f"\nSaved best cancellation model to {(MODEL_DIR / 'best_cancellation_classifier.joblib').relative_to(ROOT)}")
+ 
+ 
+diff --git a/src/ml/inference.py b/src/ml/inference.py
+index 7b96204..0cd4d86 100644
+--- a/src/ml/inference.py
++++ b/src/ml/inference.py
+@@ -9,11 +9,21 @@ import pandas as pd
+ ROOT = Path(__file__).resolve().parents[2]
+ 
+ DEFAULT_DELAY_CLF_PATH = ROOT / "models/delay_classification/best_delay_classifier.joblib"
++DEFAULT_CALIBRATED_DELAY_CLF_PATH = ROOT / "models/delay_classification/calibrated_delay_classifier.joblib"
++DEFAULT_CALIBRATED_DELAY_SCHEMA = ROOT / "models/delay_classification/calibrated_feature_schema.json"
+ DEFAULT_DELAY_REG_PATH = ROOT / "models/delay_regression/best_delay_regressor.joblib"
+ DEFAULT_DELAY_REG_SCHEMA = ROOT / "models/delay_regression/feature_schema.json"
+ DEFAULT_CANCEL_CLF_PATH = ROOT / "models/cancellation_classification/best_cancellation_classifier.joblib"
+ DEFAULT_CANCEL_SCHEMA = ROOT / "models/cancellation_classification/feature_schema.json"
+ 
++# Fallback threshold used ONLY when no calibrated/validated threshold
++# metadata is available (e.g. build_calibrated_delay_classifier.py has
++# not been run yet in this environment). This is intentionally
++# conservative and clearly labeled as provisional everywhere it is
++# used -- it must never be confused with a validated operating
++# threshold selected on Q2 data.
++PROVISIONAL_UNVALIDATED_THRESHOLD = 0.50
++
+ DELAY_MODEL_FEATURES = [
+     "day_of_week",
+     "day_of_month",
+@@ -63,26 +73,89 @@ def _apply_cancellation_smoothing(df: pd.DataFrame, smoothing: dict[str, Any]) -
+     return out
+ 
+ 
+-def _derive_risk_level(delay_prob: float, severity_min: float) -> str:
+-    if delay_prob >= 0.60 or severity_min >= 45.0:
++def _derive_risk_level(delay_prob: float, delay_threshold: float) -> str:
++    """Risk level derived ONLY from the (calibrated, where available)
++    binary delay probability against a validated threshold.
++
++    Earlier versions of this function also folded in the delay
++    regression's predicted minutes (Q3 R^2 ~ 0.003 -- effectively no
++    predictive value, see reports/level_3/delay_regression/). Mixing a
++    near-noise regression estimate into the same rule as a
++    discriminative classifier probability made the combined rule's
++    behavior impossible to reason about and let the regression quietly
++    push flights into HIGH/MODERATE on numbers that are not
++    trustworthy. Regression output is still returned by predict_batch
++    for transparency, but it is explicitly excluded from risk-level
++    derivation -- see PHASE_C / PHASE_E notes in
++    reports/level_3/ml_completion_patch_report.md.
++    """
++    if delay_prob >= delay_threshold:
+         return "HIGH"
+-    if delay_prob >= 0.35 or severity_min >= 20.0:
++    if delay_prob >= delay_threshold * 0.6:
+         return "MODERATE"
+     return "LOW"
+ 
+ 
+ class DisruptionPredictor:
+-    """Unified inference engine combining delay classification, delay severity regression, and cancellation risk."""
++    """Unified inference engine combining delay classification, delay
++    severity regression (reported only, not used for risk), and
++    cancellation risk.
++
++    Prediction output contract (see docs/level_3_ml_documentation.md):
++      - delay_probability: float in [0, 1]. Calibrated if a calibrated
++        artifact is loaded (see `calibrated` / `delay_threshold_source`),
++        otherwise raw classifier output.
++      - delay_prediction: bool, delay_probability >= delay_threshold.
++      - delay_threshold: the threshold actually used.
++      - delay_threshold_source: "q1q2_holdout_validated" when a
++        validated threshold from build_calibrated_delay_classifier.py
++        metadata was used, or "provisional_unvalidated" when falling
++        back to PROVISIONAL_UNVALIDATED_THRESHOLD because no validated
++        threshold metadata was found.
++      - delay_severity_minutes: regression point estimate, reported for
++        visibility only. NOT used to derive risk_level or
++        delay_prediction (see `_derive_risk_level`). Treat as
++        low-reliability (Q3 R^2 ~ 0.003).
++      - cancellation_probability: low-confidence risk signal, never a
++        deterministic trigger (see warnings).
++      - risk_level: LOW/MODERATE/HIGH, derived only from
++        delay_probability vs delay_threshold.
++      - model_versions / calibrated / delay_threshold_source: enough
++        metadata to tell which artifacts produced this prediction.
++    """
+ 
+     def __init__(
+         self,
+         delay_clf_path: Path = DEFAULT_DELAY_CLF_PATH,
++        calibrated_delay_clf_path: Path = DEFAULT_CALIBRATED_DELAY_CLF_PATH,
++        calibrated_delay_schema_path: Path = DEFAULT_CALIBRATED_DELAY_SCHEMA,
+         delay_reg_path: Path = DEFAULT_DELAY_REG_PATH,
+         delay_reg_schema_path: Path = DEFAULT_DELAY_REG_SCHEMA,
+         cancel_clf_path: Path = DEFAULT_CANCEL_CLF_PATH,
+         cancel_schema_path: Path = DEFAULT_CANCEL_SCHEMA,
+     ):
+-        self.delay_clf = joblib.load(delay_clf_path)
++        self.calibrated = False
++        self.delay_threshold_source = "provisional_unvalidated"
++        self.delay_threshold = PROVISIONAL_UNVALIDATED_THRESHOLD
++
++        if calibrated_delay_clf_path.exists() and calibrated_delay_schema_path.exists():
++            self.delay_clf = joblib.load(calibrated_delay_clf_path)
++            with open(calibrated_delay_schema_path) as f:
++                calibrated_schema = json.load(f)
++            threshold = calibrated_schema.get("selected_threshold")
++            if threshold is not None:
++                self.calibrated = calibrated_schema.get("calibration_method") not in (None, "raw")
++                self.delay_threshold = float(threshold)
++                self.delay_threshold_source = "q1q2_holdout_validated"
++            self._delay_model_name = calibrated_schema.get("model_name", "unknown")
++        else:
++            # Fall back to the uncalibrated, unvalidated-threshold model.
++            # This path is explicitly labeled in every prediction's
++            # warnings so callers cannot mistake it for a validated
++            # deployment.
++            self.delay_clf = joblib.load(delay_clf_path)
++            self._delay_model_name = type(list(self.delay_clf.named_steps.values())[-1]).__name__
++
+         self.delay_reg = joblib.load(delay_reg_path)
+         self.cancel_clf = joblib.load(cancel_clf_path)
+ 
+@@ -91,13 +164,15 @@ class DisruptionPredictor:
+         with open(cancel_schema_path) as f:
+             self.cancel_schema = json.load(f)
+ 
+-        self.delay_features = list(getattr(self.delay_clf.named_steps["preprocessor"], "feature_names_in_", DELAY_MODEL_FEATURES))
++        self.delay_features = list(
++            getattr(getattr(self.delay_clf, "named_steps", {}).get("preprocessor"), "feature_names_in_", DELAY_MODEL_FEATURES)
++        ) if hasattr(self.delay_clf, "named_steps") else DELAY_MODEL_FEATURES
+         self.reg_features = list(self.delay_reg_schema["all_features"])
+         self.cancel_features = list(self.cancel_schema["all_features"])
+         self.cancel_smoothing = self.cancel_schema.get("smoothing", {})
+ 
+         self.model_versions = {
+-            "delay_classifier": type(list(self.delay_clf.named_steps.values())[-1]).__name__,
++            "delay_classifier": self._delay_model_name,
+             "delay_regressor": self.delay_reg_schema.get("model_name", "unknown"),
+             "cancellation_classifier": self.cancel_schema.get("model_type", "unknown"),
+         }
+@@ -110,6 +185,10 @@ class DisruptionPredictor:
+         required = sorted(set(self.delay_features) | set(self.reg_features) | set(self.cancel_features))
+         missing = [c for c in required if c not in work.columns]
+         if missing:
++            # Missing required features are rejected explicitly rather
++            # than silently imputed or treated as a "no risk" input --
++            # an unscoreable flight must never be presented as a
++            # low-risk one.
+             raise ValueError(f"Missing required input features: {missing}")
+ 
+         warnings_list: list[str] = []
+@@ -126,6 +205,18 @@ class DisruptionPredictor:
+             "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; "
+             "do not treat as a deterministic cancellation trigger."
+         )
++        warnings_list.append(
++            "delay_severity_minutes is a regression point estimate with very weak retrospective "
++            "performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to "
++            "derive risk_level or delay_prediction."
++        )
++        if self.delay_threshold_source == "provisional_unvalidated":
++            warnings_list.append(
++                "No validated delay-probability threshold was found "
++                "(models/delay_classification/calibrated_feature_schema.json missing). "
++                f"Using an unvalidated provisional threshold ({self.delay_threshold}); "
++                "run src/ml/build_calibrated_delay_classifier.py to produce a validated one."
++            )
+         return work, warnings_list
+ 
+     def predict_batch(self, df: pd.DataFrame) -> list[dict[str, Any]]:
+@@ -152,10 +243,14 @@ class DisruptionPredictor:
+             results.append({
+                 "flight_id": fid,
+                 "delay_probability": round(dp, 5),
++                "delay_prediction": bool(dp >= self.delay_threshold),
++                "delay_threshold": self.delay_threshold,
++                "delay_threshold_source": self.delay_threshold_source,
+                 "delay_severity_minutes": round(sm, 2),
+                 "cancellation_probability": round(cp, 5),
+-                "risk_level": _derive_risk_level(dp, sm),
++                "risk_level": _derive_risk_level(dp, self.delay_threshold),
+                 "model_versions": self.model_versions,
++                "calibrated": self.calibrated,
+                 "warnings": list(base_warnings),
+             })
+         return results
+diff --git a/src/ml/train_delay_classifier.py b/src/ml/train_delay_classifier.py
+index 2c73de7..b12988a 100644
+--- a/src/ml/train_delay_classifier.py
++++ b/src/ml/train_delay_classifier.py
+@@ -1,5 +1,6 @@
+ from pathlib import Path
+ import json
++import sys
+ import time
+ 
+ import joblib
+@@ -23,12 +24,15 @@ from sklearn.pipeline import Pipeline
+ from sklearn.preprocessing import OneHotEncoder, StandardScaler
+ from sklearn.tree import DecisionTreeClassifier
+ 
+-
+ # ============================================================
+ # CONFIGURATION
+ # ============================================================
+ 
+ ROOT = Path(__file__).resolve().parents[2]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from src.utils.artifact_metadata import build_metadata  # noqa: E402
+ 
+ DATA_DIR = ROOT / "data/processed/ml/modeling"
+ MODEL_DIR = ROOT / "models/delay_classification"
+@@ -287,10 +291,64 @@ def main():
+             "test_records": len(X_q3),
+         }, file, indent=4)
+ 
++    # This artifact previously had no feature_schema.json / metadata file
++    # at all (unlike the regression and cancellation artifacts), so
++    # inference.py had to recover its feature list from sklearn's
++    # feature_names_in_ instead of a documented schema, and there was no
++    # recorded training period, seed, or library versions. This is NOT
++    # the threshold-validated artifact -- see
++    # build_calibrated_delay_classifier.py for that; this file documents
++    # the raw/uncalibrated model that is used as a fallback when no
++    # calibrated artifact is present.
++    metadata = build_metadata(
++        root=ROOT,
++        model_name=best_name,
++        target=TARGET,
++        training_script="src/ml/train_delay_classifier.py",
++        training_period="Q1+Q2 2025 (full)",
++        validation_period="Q2 2025 (used only for model-family selection)",
++        evaluation_period="Q3 2025 (retrospective final test)",
++        selected_configuration={"classifier": best_name},
++        validation_metrics={
++            "q2_model_comparison": results,
++            "q3_final_test": test_metrics,
++        },
++        random_seed=42,
++        calibration_method=None,
++        selected_threshold=None,
++        threshold_selection_basis=(
++            "None: this artifact is uncalibrated and has no validated "
++            "operating threshold. Do not hardcode a threshold against "
++            "its raw probabilities -- use "
++            "build_calibrated_delay_classifier.py's output instead."
++        ),
++        extra_notes=(
++            "Deployed as a fallback by inference.py only when "
++            "models/delay_classification/calibrated_delay_classifier.joblib "
++            "is not present."
++        ),
++    )
++    schema_path = MODEL_DIR / "feature_schema.json"
++    with open(schema_path, "w") as f:
++        json.dump(
++            {
++                "model_name": best_name,
++                "target": TARGET,
++                "numeric_features": NUMERIC_FEATURES,
++                "categorical_features": CATEGORICAL_FEATURES,
++                "all_features": FEATURES,
++                **metadata,
++            },
++            f,
++            indent=2,
++            default=str,
++        )
++
+     print("\n========== SAVED ARTIFACTS ==========")
+     print(f"Model: {model_path}")
+     print(f"Validation comparison: {REPORT_DIR / 'delay_classification_validation.csv'}")
+     print(f"Final test metrics: {result_path}")
++    print(f"Feature schema / metadata: {schema_path}")
+ 
+     print("\nDelay classification training completed.")
+ 
+diff --git a/src/ml/train_delay_regressor.py b/src/ml/train_delay_regressor.py
+index b79b408..c4040ce 100644
+--- a/src/ml/train_delay_regressor.py
++++ b/src/ml/train_delay_regressor.py
+@@ -1,5 +1,6 @@
+ from pathlib import Path
+ import json
++import sys
+ import time
+ import warnings
+ import joblib
+@@ -18,6 +19,11 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
+ warnings.filterwarnings("ignore")
+ 
+ ROOT = Path(__file__).resolve().parents[2]
++if str(ROOT) not in sys.path:
++    sys.path.insert(0, str(ROOT))
++
++from src.utils.artifact_metadata import build_metadata  # noqa: E402
++
+ DATA_DIR = ROOT / "data/processed/ml/modeling"
+ MODEL_DIR = ROOT / "models/delay_regression"
+ REPORT_DIR = ROOT / "reports/level_3/delay_regression"
+@@ -205,6 +211,33 @@ def main():
+     print(bands_df.round(2).to_string(index=False))
+ 
+     joblib.dump(best_pipe, MODEL_DIR / "best_delay_regressor.joblib")
++
++    metadata = build_metadata(
++        root=ROOT,
++        model_name=best_name,
++        target=TARGET,
++        training_script="src/ml/train_delay_regressor.py",
++        training_period="Q1+Q2 2025 (full)",
++        validation_period="Q2 2025 (used for model-family selection by RMSE)",
++        evaluation_period="Q3 2025 (single retrospective evaluation)",
++        selected_configuration={"regressor": best_name},
++        validation_metrics={
++            "q2_model_comparison": val_rows,
++            "q3_retrospective": q3_metrics,
++        },
++        random_seed=42,
++        extra_notes=(
++            "RELIABILITY WARNING: Q3 retrospective R^2 is approximately "
++            "0.003 and Q2 validation R^2 is approximately 0.01 across all "
++            "candidate models -- essentially no predictive value beyond "
++            "the mean. This regressor's output (delay_severity_minutes in "
++            "inference.py) is reported for visibility only and is "
++            "explicitly excluded from operational risk-level derivation. "
++            "Do not increase model complexity to chase a better R^2 on "
++            "this target without new evidence that more signal exists in "
++            "the available features."
++        ),
++    )
+     schema = {
+         "model_name": best_name,
+         "target": TARGET,
+@@ -212,9 +245,10 @@ def main():
+         "categorical_features": CATEGORICAL_FEATURES,
+         "all_features": FEATURES,
+         "notes": "Trained on Q1+Q2 operated flights; predictions clipped at 0.0 minutes at inference.",
++        **metadata,
+     }
+     with open(MODEL_DIR / "feature_schema.json", "w") as f:
+-        json.dump(schema, f, indent=2)
++        json.dump(schema, f, indent=2, default=str)
+ 
+     print(f"\nSaved model to {(MODEL_DIR / 'best_delay_regressor.joblib').relative_to(ROOT)}")
+ 
+diff --git a/src/utils/artifact_metadata.py b/src/utils/artifact_metadata.py
+new file mode 100644
+index 0000000..c81640c
+--- /dev/null
++++ b/src/utils/artifact_metadata.py
+@@ -0,0 +1,112 @@
++"""Shared helpers for building consistent model-artifact metadata.
++
++Used by the ML training scripts (src/ml/train_*.py, src/ml/evaluate_*.py)
++when they write a feature_schema.json / metadata file alongside a saved
++model artifact.
++
++IMPORTANT: this module only *reports* values it can actually measure
++(installed package versions, the random seed and date ranges the caller
++passes in). It never fabricates a value. For historical artifacts that
++were trained before this module existed, missing fields should be left
++out or explicitly marked "unknown" rather than guessed -- see
++`mark_unknown_fields`.
++"""
++from __future__ import annotations
++
++import platform
++import subprocess
++from pathlib import Path
++from typing import Any
++
++
++def collect_environment_versions() -> dict[str, str]:
++    """Return installed versions of the libraries ML training depends on.
++
++    Only reports what is actually importable in the current environment;
++    a library that fails to import is reported as "not installed" rather
++    than omitted silently, so metadata consumers can tell the difference
++    between "not recorded" and "not present".
++    """
++    versions: dict[str, str] = {"python": platform.python_version()}
++
++    for module_name, dist_name in (
++        ("sklearn", "scikit-learn"),
++        ("lightgbm", "lightgbm"),
++        ("numpy", "numpy"),
++        ("pandas", "pandas"),
++    ):
++        try:
++            module = __import__(module_name)
++            versions[dist_name] = getattr(module, "__version__", "unknown")
++        except ImportError:
++            versions[dist_name] = "not installed"
++
++    return versions
++
++
++def current_git_commit(root: Path) -> str | None:
++    """Best-effort short git commit hash for traceability. Returns None if unavailable."""
++    try:
++        result = subprocess.run(
++            ["git", "rev-parse", "--short", "HEAD"],
++            cwd=root,
++            capture_output=True,
++            text=True,
++            timeout=5,
++        )
++        if result.returncode == 0:
++            return result.stdout.strip()
++    except Exception:
++        pass
++    return None
++
++
++def build_metadata(
++    *,
++    root: Path,
++    model_name: str,
++    target: str,
++    training_script: str,
++    training_period: str,
++    validation_period: str | None,
++    evaluation_period: str | None,
++    selected_configuration: dict[str, Any] | None,
++    validation_metrics: dict[str, Any] | None,
++    random_seed: int | None,
++    calibration_method: str | None = None,
++    selected_threshold: float | None = None,
++    threshold_selection_basis: str | None = None,
++    extra_notes: str | None = None,
++) -> dict[str, Any]:
++    """Assemble a metadata dict with only measured/caller-supplied values.
++
++    Any argument left as None is written as None (JSON null) rather than
++    omitted, so downstream readers can see explicitly that it was not
++    available/applicable rather than mistaking its absence for an
++    oversight.
++    """
++    return {
++        "model_name": model_name,
++        "target": target,
++        "training_script": training_script,
++        "training_period": training_period,
++        "validation_period": validation_period,
++        "evaluation_period": evaluation_period,
++        "evaluation_period_caveat": (
++            "Q3 2025 has previously been used for model/configuration "
++            "comparisons in this project and is NOT a pristine unseen "
++            "holdout. Treat Q3 metrics as retrospective reporting only, "
++            "never as the basis for model or threshold selection."
++            if evaluation_period and "q3" in evaluation_period.lower()
++            else None
++        ),
++        "selected_configuration": selected_configuration,
++        "validation_metrics": validation_metrics,
++        "random_seed": random_seed,
++        "calibration_method": calibration_method,
++        "selected_threshold": selected_threshold,
++        "threshold_selection_basis": threshold_selection_basis,
++        "environment_versions": collect_environment_versions(),
++        "git_commit": current_git_commit(root),
++        "notes": extra_notes,
++    }
+diff --git a/tests/fixtures/sample_flights.csv b/tests/fixtures/sample_flights.csv
+new file mode 100644
+index 0000000..1e251b5
+--- /dev/null
++++ b/tests/fixtures/sample_flights.csv
+@@ -0,0 +1,6 @@
++flight_id,FlightDate,Origin,Dest,day_of_week,day_of_month,month,is_weekend,dep_hour_sin,dep_hour_cos,arr_hour_sin,arr_hour_cos,scheduled_duration,distance,origin_flights_7d,origin_delay_rate_7d,origin_avg_dep_delay_7d,origin_flights_28d,origin_delay_rate_28d,origin_avg_dep_delay_28d,route_flights_7d,route_delay_rate_7d,route_avg_dep_delay_7d,route_flights_28d,route_delay_rate_28d,route_avg_dep_delay_28d,dest_cancel_rate_7d,dest_delay_rate_7d,dest_has_history_7d,origin_cancel_rate_1d,origin_cancel_rate_28d_smooth,origin_cancel_rate_3d,origin_cancel_rate_7d_smooth,origin_delay_rate_1d,origin_delay_rate_3d,origin_has_history_7d,origin_sched_flights_28d,origin_sched_flights_7d,origin_sched_flights_day,origin_sched_flights_hour,route_cancel_rate_28d_smooth,route_cancel_rate_7d_smooth,route_has_history_7d,route_sched_flights_28d,route_sched_flights_7d
++SYN0,2025-07-01,DFW,ORD,1,1,7,0,0.866,-0.5,0.5,-0.866,120,802,850,0.18,12.5,3400,0.19,13.0,40,0.2,13.0,160,0.2,13.5,0.012,0.2,1,0.0,0.019,0.01,0.018,0.15,0.17,1,3400,850,620,35,0.019,0.018,1,160,40
++SYN1,2025-07-02,ORD,DFW,2,2,7,0,-0.5,-0.866,-0.866,-0.5,95,802,420,0.22,15.0,1680,0.21,14.5,38,0.19,12.0,152,0.2,12.5,0.015,0.19,1,0.02,0.021,0.015,0.02,0.25,0.22,1,1680,420,300,18,0.02,0.019,1,152,38
++SYN2,2025-07-03,DFW,LAX,3,3,7,0,-0.9659,0.2588,-0.7071,0.7071,210,1235,850,0.18,12.5,3400,0.19,13.0,22,0.17,11.0,88,0.18,11.5,0.01,0.17,1,0.0,0.019,0.008,0.018,0.1,0.14,1,3400,850,640,40,0.018,0.017,1,88,22
++SYN3,2025-07-04,LAX,JFK,4,4,7,0,1.0,0.0,0.7071,-0.7071,300,2475,610,0.15,9.5,2440,0.16,10.0,15,0.14,8.0,60,0.15,8.5,0.018,0.14,1,0.03,0.017,0.02,0.016,0.3,0.2,1,2440,610,440,22,0.016,0.015,1,60,15
++SYN4,2025-07-05,JFK,DFW,5,5,7,1,-0.5,0.866,-0.2588,0.9659,180,1391,530,0.25,17.0,2120,0.24,16.5,18,0.26,18.0,72,0.25,18.5,0.02,0.26,1,0.0,0.023,0.012,0.022,0.2,0.22,1,2120,530,380,15,0.022,0.021,1,72,18
+diff --git a/tests/test_airrecover.py b/tests/test_airrecover.py
+index 97ba9e8..9d6a79f 100644
+--- a/tests/test_airrecover.py
++++ b/tests/test_airrecover.py
+@@ -1,3 +1,5 @@
++from pathlib import Path
++
+ import numpy as np
+ import pandas as pd
+ import pytest
+@@ -11,6 +13,16 @@ from src.optimization.optimize_recovery import (
+     validate_network_and_constraints,
+ )
+ 
++# Small, checked-in synthetic fixture -- NOT under data/processed/, which
++# is gitignored. The original test read a row of real BTS-derived data
++# from data/processed/ml/cancellation_v2/cancellation_q3_v2.csv, which
++# does not exist on a fresh clone (confirmed: `pytest` on a clean
++# checkout fails with FileNotFoundError on that path). This fixture
++# contains hand-built, non-sensitive synthetic values covering every
++# feature DisruptionPredictor requires, so the test is reproducible
++# without any local/ignored data generation step.
++FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "sample_flights.csv"
++
+ 
+ def test_no_future_leakage_in_rolling_features():
+     hist = pd.DataFrame({
+@@ -57,7 +69,7 @@ def test_bayesian_smoothing_zero_denominator():
+ 
+ def test_unified_inference_validation_and_prediction():
+     predictor = DisruptionPredictor()
+-    sample = pd.read_csv("data/processed/ml/cancellation_v2/cancellation_q3_v2.csv", nrows=3)
++    sample = pd.read_csv(FIXTURE_PATH, nrows=3)
+     preds = predictor.predict_batch(sample)
+     assert len(preds) == 3
+     for p in preds:
+@@ -66,16 +78,64 @@ def test_unified_inference_validation_and_prediction():
+         assert 0.0 <= p["cancellation_probability"] <= 1.0
+         assert p["risk_level"] in {"LOW", "MODERATE", "HIGH"}
+         assert any("low-confidence" in w for w in p["warnings"])
++        # Delay prediction/threshold must be explicit and traceable to a
++        # labeled source rather than an unexplained magic number.
++        assert isinstance(p["delay_prediction"], bool)
++        assert p["delay_threshold_source"] in {
++            "q1q2_holdout_validated",
++            "provisional_unvalidated",
++        }
+ 
+     single = predictor.predict_one(sample.iloc[0].to_dict())
+     assert single["delay_probability"] == preds[0]["delay_probability"]
+ 
+-    # Missing required column must raise ValueError
++    # Missing required column must raise ValueError -- an unscoreable
++    # flight must never be silently treated as low risk.
+     bad = sample.drop(columns=["distance"])
+     with pytest.raises(ValueError, match="Missing required input features"):
+         predictor.predict_batch(bad)
+ 
+ 
++def test_risk_level_excludes_regression_output():
++    """risk_level must be derived only from the (calibrated) delay
++    probability and its validated/provisional threshold -- never from
++    the delay-minutes regression, which has ~0 retrospective R^2
++    (see reports/level_3/delay_regression/). Previously, a large
++    regression estimate (>= 45 min) could push risk_level to HIGH on
++    its own even when the delay probability was low."""
++    predictor = DisruptionPredictor()
++    sample = pd.read_csv(FIXTURE_PATH, nrows=1)
++
++    low_risk_level = predictor.predict_batch(sample)[0]["risk_level"]
++
++    # Force the regressor to output an extreme delay estimate and
++    # confirm risk_level is unaffected.
++    class _ExtremeRegressor:
++        def predict(self, X):
++            return np.full(len(X), 500.0)
++
++    predictor.delay_reg = _ExtremeRegressor()
++    high_regression_level = predictor.predict_batch(sample)[0]["risk_level"]
++
++    assert high_regression_level == low_risk_level
++
++
++def test_delay_threshold_fallback_is_labeled_provisional():
++    """When no calibrated artifact/metadata is present, inference must
++    use a clearly-labeled provisional threshold and say so in
++    warnings, rather than silently reusing an unexplained hardcoded
++    number."""
++    predictor = DisruptionPredictor()
++    if predictor.delay_threshold_source != "provisional_unvalidated":
++        pytest.skip("A calibrated delay classifier artifact is present in this environment.")
++
++    sample = pd.read_csv(FIXTURE_PATH, nrows=1)
++    pred = predictor.predict_batch(sample)[0]
++    assert pred["delay_threshold_source"] == "provisional_unvalidated"
++    assert any("unvalidated provisional threshold" in w for w in pred["warnings"])
++    assert pred["calibrated"] is False
++
++
+ def test_synthetic_network_and_optimizer_constraints():
+     aircraft = pd.DataFrame([
+         {"aircraft_id": "AC1", "aircraft_type": "A320", "home_base": "DFW", "min_turnaround_min": 45}

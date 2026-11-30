@@ -55,5 +55,95 @@
     "Origin",
     "Dest"
   ],
-  "notes": "Trained on Q1+Q2 operated flights; predictions clipped at 0.0 minutes at inference."
+  "notes": "RELIABILITY WARNING: Q3 retrospective R^2 is approximately 0.003 and Q2 validation R^2 is approximately 0.01 across all candidate models -- essentially no predictive value beyond the mean. This regressor's output (delay_severity_minutes in inference.py) is reported for visibility only and is explicitly excluded from operational risk-level derivation. Do not increase model complexity to chase a better R^2 on this target without new evidence that more signal exists in the available features.",
+  "training_script": "src/ml/train_delay_regressor.py",
+  "training_period": "Q1+Q2 2025 (full)",
+  "validation_period": "Q2 2025 (used for model-family selection by RMSE)",
+  "evaluation_period": "Q3 2025 (single retrospective evaluation)",
+  "evaluation_period_caveat": "Q3 2025 has previously been used for model/configuration comparisons in this project and is NOT a pristine unseen holdout. Treat Q3 metrics as retrospective reporting only, never as the basis for model or threshold selection.",
+  "selected_configuration": {
+    "regressor": "random_forest"
+  },
+  "validation_metrics": {
+    "q2_model_comparison": [
+      {
+        "mae": 29.39581274722029,
+        "rmse": 76.83091773854879,
+        "r2": -0.005815834479693915,
+        "median_ae": 17.317336125616805,
+        "mean_bias": -5.842285895087796,
+        "mean_actual": 23.1596220207046,
+        "mean_predicted": 17.317336125616812,
+        "model": "dummy_mean",
+        "training_seconds": 0.69
+      },
+      {
+        "mae": 32.5159445515754,
+        "rmse": 76.4037509089134,
+        "r2": 0.005337403829778653,
+        "median_ae": 21.778583225572437,
+        "mean_bias": 1.3711469038140889,
+        "mean_actual": 23.1596220207046,
+        "mean_predicted": 24.53076892451869,
+        "model": "linear_regression",
+        "training_seconds": 2.29
+      },
+      {
+        "mae": 30.143856864363354,
+        "rmse": 76.18475042923596,
+        "r2": 0.011031349257050072,
+        "median_ae": 17.299580064022564,
+        "mean_bias": -2.0945287027983066,
+        "mean_actual": 23.1596220207046,
+        "mean_predicted": 21.065093317906292,
+        "model": "random_forest",
+        "training_seconds": 28.12
+      },
+      {
+        "mae": 30.69783023224457,
+        "rmse": 76.45722906287904,
+        "r2": 0.003944505320895075,
+        "median_ae": 16.788287115010988,
+        "mean_bias": -1.3546344631871656,
+        "mean_actual": 23.1596220207046,
+        "mean_predicted": 21.804987557517435,
+        "model": "hist_gradient_boosting",
+        "training_seconds": 12.31
+      },
+      {
+        "mae": 30.3224941147105,
+        "rmse": 76.57050903423377,
+        "r2": 0.0009907826508034345,
+        "median_ae": 16.582231118971784,
+        "mean_bias": -2.39647008634042,
+        "mean_actual": 23.1596220207046,
+        "mean_predicted": 20.76315193436418,
+        "model": "lightgbm",
+        "training_seconds": 3.45
+      }
+    ],
+    "q3_retrospective": {
+      "mae": 38.52824015883774,
+      "rmse": 85.59625461266485,
+      "r2": 0.0026912669160729097,
+      "median_ae": 23.79833399132427,
+      "mean_bias": 5.197435645561544,
+      "mean_actual": 27.1460152377342,
+      "mean_predicted": 32.343450883295745,
+      "model": "random_forest",
+      "training_seconds": 99.38
+    }
+  },
+  "random_seed": 42,
+  "calibration_method": null,
+  "selected_threshold": null,
+  "threshold_selection_basis": null,
+  "environment_versions": {
+    "python": "3.14.6",
+    "scikit-learn": "1.9.1",
+    "lightgbm": "4.7.0",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1"
+  },
+  "git_commit": "04b040b"
 }

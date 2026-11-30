@@ -1,0 +1,11 @@
+{
+    "split": "Q3_retrospective",
+    "accuracy": 0.34202903328155193,
+    "macro_f1": 0.21101525057900705,
+    "weighted_f1": 0.4195921024119079,
+    "severe_recall_mean": 0.33908987122498746,
+    "60_119_recall": 0.34285040113260973,
+    "120_plus_recall": 0.33532934131736525,
+    "model": "lightgbm",
+    "training_seconds": 25.68
+}

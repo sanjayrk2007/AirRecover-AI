@@ -1,3 +1,14 @@
+# NOTE (ML completion patch): this script is a diagnostic experiment
+# only. It trains its own Random Forest on the first 80% of Q1 and
+# calibrates it on the remaining 20% of Q1 -- it is NOT the model
+# deployed by train_delay_classifier.py (which trains on Q1+Q2 and is
+# selected by Q2 PR-AUC), and it never saves a calibrated artifact to
+# disk. Its output (reports/level_3/calibration/calibrated_q2_predictions.csv)
+# was previously used by analyze_calibrated_thresholds.py to pick a
+# threshold that was then never actually wired into any deployed
+# model. Kept for historical comparison; for the real, deployable,
+# consistently-trained calibrated classifier and its validated
+# threshold, see build_calibrated_delay_classifier.py instead.
 from pathlib import Path
 import numpy as np
 import pandas as pd

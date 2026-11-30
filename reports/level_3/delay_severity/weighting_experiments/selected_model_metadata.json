@@ -1,0 +1,52 @@
+{
+    "model_type": "multiclass_delay_severity_classifier",
+    "model_name": "LightGBM",
+    "selected_configuration": {
+        "name": "soft_sampling_soft_weights",
+        "sampling_alpha": 0.5,
+        "loss_alpha": 0.5
+    },
+    "selection_metric": "Q2 macro F1",
+    "q2_metrics": {
+        "config": "soft_sampling_soft_weights",
+        "split": "Q2_validation",
+        "accuracy": 0.6250702190835407,
+        "macro_f1": 0.23844836682453371,
+        "weighted_f1": 0.6133845426145391,
+        "severe_precision_mean": 0.08993678914773277,
+        "severe_recall_mean": 0.06589401743387542,
+        "60_119_precision": 0.10393873085339168,
+        "60_119_recall": 0.07382463411475197,
+        "120_plus_precision": 0.07593484744207386,
+        "120_plus_recall": 0.05796340075299886,
+        "sampling_alpha": 0.5,
+        "loss_alpha": 0.5,
+        "training_seconds": 18.52
+    },
+    "q3_metrics": {
+        "config": "soft_sampling_soft_weights",
+        "split": "Q3_retrospective",
+        "accuracy": 0.5152892408740476,
+        "macro_f1": 0.24707988658201402,
+        "weighted_f1": 0.5523334666786041,
+        "severe_precision_mean": 0.10338304896143179,
+        "severe_recall_mean": 0.23054312564111984,
+        "60_119_precision": 0.11331674874346347,
+        "60_119_recall": 0.2633317602642756,
+        "120_plus_precision": 0.0934493491794001,
+        "120_plus_recall": 0.19775449101796408,
+        "sampling_alpha": 0.5,
+        "loss_alpha": 0.5,
+        "training_seconds": 26.65
+    },
+    "classes": {
+        "0": "0-14",
+        "1": "15-29",
+        "2": "30-59",
+        "3": "60-119",
+        "4": "120+"
+    },
+    "training_period": "Q1 + Q2 2025",
+    "evaluation_period": "Q3 2025 retrospective",
+    "note": "Q3 was previously inspected and is not an untouched holdout. The model was selected using Q2 macro F1."
+}

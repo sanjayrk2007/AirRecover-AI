@@ -94,5 +94,154 @@
     "alpha": 30,
     "prior_rate": 0.01987313604943248
   },
-  "confidence_note": "Low-confidence risk signal (~0.025-0.045 PR-AUC on BTS schedule+history alone); not a deterministic cancellation trigger."
+  "confidence_note": "Low-confidence risk signal (~0.025-0.045 PR-AUC on BTS schedule+history alone); not a deterministic cancellation trigger.",
+  "model_name": "lgbm_reg",
+  "training_script": "src/ml/evaluate_cancellation_v2_features.py",
+  "training_period": "Q1+Q2 2025 (full, for final fit)",
+  "validation_period": "Q1+Q2 2025, 4 chronological monthly folds (Jan-Feb->Mar ... Jan-May->Jun); used for feature-set and model-type selection",
+  "evaluation_period": "Q3 2025 (single retrospective snapshot)",
+  "evaluation_period_caveat": "Q3 2025 has previously been used for model/configuration comparisons in this project and is NOT a pristine unseen holdout. Treat Q3 metrics as retrospective reporting only, never as the basis for model or threshold selection.",
+  "selected_configuration": {
+    "model_type": "lgbm_reg",
+    "feature_set": "6_short_horizon_a30",
+    "smoothing_alpha": 30
+  },
+  "validation_metrics": {
+    "cv_feature_ablation_summary": [
+      {
+        "experiment": "1_raw_rates_only",
+        "mean_pr_auc": 0.027943966338129317,
+        "mean_roc_auc": 0.6106811915277156,
+        "mean_p_at_5pct": 0.03131135193681526,
+        "mean_p_at_10pct": 0.02585347970410262,
+        "mean_r_at_10pct": 0.1394584971961602,
+        "mean_brier": 0.017083988609781626,
+        "mean_log_loss": 0.08751941635177714
+      },
+      {
+        "experiment": "2_raw_plus_counts",
+        "mean_pr_auc": 0.025041524143963517,
+        "mean_roc_auc": 0.5980646321093663,
+        "mean_p_at_5pct": 0.02839675083545192,
+        "mean_p_at_10pct": 0.02437648035418124,
+        "mean_r_at_10pct": 0.13610281534948526,
+        "mean_brier": 0.017087185656346773,
+        "mean_log_loss": 0.08766132881117145
+      },
+      {
+        "experiment": "3_smooth_a10_counts",
+        "mean_pr_auc": 0.027790434114033234,
+        "mean_roc_auc": 0.5993716958390366,
+        "mean_p_at_5pct": 0.02615036431049479,
+        "mean_p_at_10pct": 0.023686258507080504,
+        "mean_r_at_10pct": 0.1320872467582513,
+        "mean_brier": 0.017102033057892034,
+        "mean_log_loss": 0.08786455639055242
+      },
+      {
+        "experiment": "4_smooth_a30_counts",
+        "mean_pr_auc": 0.025035197526013908,
+        "mean_roc_auc": 0.6065675745487,
+        "mean_p_at_5pct": 0.026759322829476274,
+        "mean_p_at_10pct": 0.023674624035146752,
+        "mean_r_at_10pct": 0.13341526715932975,
+        "mean_brier": 0.01713389843342042,
+        "mean_log_loss": 0.08785265479218872
+      },
+      {
+        "experiment": "5_smooth_a100_counts",
+        "mean_pr_auc": 0.028071530370226087,
+        "mean_roc_auc": 0.6001275720719857,
+        "mean_p_at_5pct": 0.02802388872771281,
+        "mean_p_at_10pct": 0.025718523636757872,
+        "mean_r_at_10pct": 0.1436612625843257,
+        "mean_brier": 0.017117106829564577,
+        "mean_log_loss": 0.08793705070431775
+      },
+      {
+        "experiment": "6_short_horizon_a30",
+        "mean_pr_auc": 0.028409262022986992,
+        "mean_roc_auc": 0.6511222701420152,
+        "mean_p_at_5pct": 0.02947040683116502,
+        "mean_p_at_10pct": 0.031565070198606,
+        "mean_r_at_10pct": 0.17731751251352432,
+        "mean_brier": 0.017625356406904994,
+        "mean_log_loss": 0.08809110308838508
+      }
+    ],
+    "cv_model_comparison_summary": [
+      {
+        "model_type": "logreg",
+        "mean_pr_auc": 0.027071523459944076,
+        "median_pr_auc": 0.02286010760163354,
+        "std_pr_auc": 0.01103706472530272,
+        "mean_roc_auc": 0.625976398803997,
+        "mean_p_at_1pct": 0.03604203708133372,
+        "mean_p_at_5pct": 0.03134529403480077,
+        "mean_p_at_10pct": 0.031358828042865564,
+        "mean_r_at_10pct": 0.17573916734850437,
+        "mean_brier": 0.017202895051839077,
+        "mean_log_loss": 0.08750426845615729
+      },
+      {
+        "model_type": "lgbm_reg",
+        "mean_pr_auc": 0.028409262022986992,
+        "median_pr_auc": 0.02244628358657031,
+        "std_pr_auc": 0.013391337913770418,
+        "mean_roc_auc": 0.6511222701420152,
+        "mean_p_at_1pct": 0.03417182320443976,
+        "mean_p_at_5pct": 0.02947040683116502,
+        "mean_p_at_10pct": 0.031565070198606,
+        "mean_r_at_10pct": 0.17731751251352432,
+        "mean_brier": 0.017625356406904994,
+        "mean_log_loss": 0.08809110308838508
+      },
+      {
+        "model_type": "random_forest",
+        "mean_pr_auc": 0.02593808320733681,
+        "median_pr_auc": 0.02418574776502578,
+        "std_pr_auc": 0.007854500139349366,
+        "mean_roc_auc": 0.6601681340156504,
+        "mean_p_at_1pct": 0.006476954048313727,
+        "mean_p_at_5pct": 0.021546583742441897,
+        "mean_p_at_10pct": 0.024554453620191055,
+        "mean_r_at_10pct": 0.13866893050411086,
+        "mean_brier": 0.01754726310631071,
+        "mean_log_loss": 0.0890181911531028
+      }
+    ],
+    "q3_retrospective": {
+      "model_type": "lgbm_reg",
+      "feature_set": "6_short_horizon_a30",
+      "alpha": 30,
+      "prior_rate_q1_q2": 0.01987313604943248,
+      "q3_base_rate": 0.022141009420505918,
+      "pr_auc": 0.04693227482792386,
+      "roc_auc": 0.7150640745076806,
+      "brier_score": 0.02147507415018583,
+      "log_loss": 0.1003829257932803,
+      "training_seconds": 6.15,
+      "p_at_1pct": 0.07534246575342465,
+      "r_at_1pct": 0.03403093721565059,
+      "p_at_2pct": 0.07332796132151491,
+      "r_at_2pct": 0.06624203821656051,
+      "p_at_5pct": 0.06003223207091055,
+      "r_at_5pct": 0.13557779799818018,
+      "p_at_10pct": 0.05342681010516137,
+      "r_at_10pct": 0.24131028207461327
+    }
+  },
+  "random_seed": 42,
+  "calibration_method": null,
+  "selected_threshold": null,
+  "threshold_selection_basis": null,
+  "environment_versions": {
+    "python": "3.14.6",
+    "scikit-learn": "1.9.1",
+    "lightgbm": "4.7.0",
+    "numpy": "2.5.5",
+    "pandas": "3.1.1"
+  },
+  "git_commit": "04b040b",
+  "notes": "Low-confidence risk signal (~0.025-0.045 PR-AUC on BTS schedule+history alone); not a deterministic cancellation trigger. Ranking/precision@K metrics are more meaningful than a fixed decision threshold for this model."
 }

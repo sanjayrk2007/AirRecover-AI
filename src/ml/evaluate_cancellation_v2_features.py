@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import sys
 import time
 import warnings
 import joblib
@@ -22,6 +23,11 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 warnings.filterwarnings("ignore")
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.utils.artifact_metadata import build_metadata  # noqa: E402
+
 V2_DIR = ROOT / "data/processed/ml/cancellation_v2"
 MODEL_DIR = ROOT / "models/cancellation_classification"
 REPORT_DIR = ROOT / "reports/level_3/cancellation_v2"
@@ -338,6 +344,38 @@ def main():
         print(f"  {k}: {v:.5f}" if isinstance(v, float) else f"  {k}: {v}")
 
     joblib.dump(final_pipe, MODEL_DIR / "best_cancellation_classifier.joblib")
+
+    # Model/feature-set selection above uses only chronological CV folds
+    # inside Q1+Q2 (mean_pr_auc across the 4 monthly folds); Q3 is used
+    # exclusively for the single retrospective snapshot recorded in
+    # q3_res, consistent with the project's evaluation-limitation
+    # requirement that Q3 must not drive selection.
+    metadata = build_metadata(
+        root=ROOT,
+        model_name=best_mtype,
+        target=TARGET,
+        training_script="src/ml/evaluate_cancellation_v2_features.py",
+        training_period="Q1+Q2 2025 (full, for final fit)",
+        validation_period="Q1+Q2 2025, 4 chronological monthly folds (Jan-Feb->Mar ... Jan-May->Jun); used for feature-set and model-type selection",
+        evaluation_period="Q3 2025 (single retrospective snapshot)",
+        selected_configuration={
+            "model_type": best_mtype,
+            "feature_set": best_exp,
+            "smoothing_alpha": best_alpha,
+        },
+        validation_metrics={
+            "cv_feature_ablation_summary": abl_sum.to_dict(orient="records"),
+            "cv_model_comparison_summary": mod_sum.to_dict(orient="records"),
+            "q3_retrospective": q3_res,
+        },
+        random_seed=42,
+        extra_notes=(
+            "Low-confidence risk signal (~0.025-0.045 PR-AUC on BTS "
+            "schedule+history alone); not a deterministic cancellation "
+            "trigger. Ranking/precision@K metrics are more meaningful "
+            "than a fixed decision threshold for this model."
+        ),
+    )
     schema = {
         "model_type": best_mtype,
         "feature_set": best_exp,
@@ -347,9 +385,10 @@ def main():
         "all_features": cols,
         "smoothing": {"alpha": best_alpha, "prior_rate": prior_q12},
         "confidence_note": "Low-confidence risk signal (~0.025-0.045 PR-AUC on BTS schedule+history alone); not a deterministic cancellation trigger.",
+        **metadata,
     }
     with open(MODEL_DIR / "feature_schema.json", "w") as f:
-        json.dump(schema, f, indent=2)
+        json.dump(schema, f, indent=2, default=str)
     print(f"\nSaved best cancellation model to {(MODEL_DIR / 'best_cancellation_classifier.joblib').relative_to(ROOT)}")
 
 

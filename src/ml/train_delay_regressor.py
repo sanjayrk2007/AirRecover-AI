@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import sys
 import time
 import warnings
 import joblib
@@ -18,6 +19,11 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 warnings.filterwarnings("ignore")
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.utils.artifact_metadata import build_metadata  # noqa: E402
+
 DATA_DIR = ROOT / "data/processed/ml/modeling"
 MODEL_DIR = ROOT / "models/delay_regression"
 REPORT_DIR = ROOT / "reports/level_3/delay_regression"
@@ -205,6 +211,33 @@ def main():
     print(bands_df.round(2).to_string(index=False))
 
     joblib.dump(best_pipe, MODEL_DIR / "best_delay_regressor.joblib")
+
+    metadata = build_metadata(
+        root=ROOT,
+        model_name=best_name,
+        target=TARGET,
+        training_script="src/ml/train_delay_regressor.py",
+        training_period="Q1+Q2 2025 (full)",
+        validation_period="Q2 2025 (used for model-family selection by RMSE)",
+        evaluation_period="Q3 2025 (single retrospective evaluation)",
+        selected_configuration={"regressor": best_name},
+        validation_metrics={
+            "q2_model_comparison": val_rows,
+            "q3_retrospective": q3_metrics,
+        },
+        random_seed=42,
+        extra_notes=(
+            "RELIABILITY WARNING: Q3 retrospective R^2 is approximately "
+            "0.003 and Q2 validation R^2 is approximately 0.01 across all "
+            "candidate models -- essentially no predictive value beyond "
+            "the mean. This regressor's output (delay_severity_minutes in "
+            "inference.py) is reported for visibility only and is "
+            "explicitly excluded from operational risk-level derivation. "
+            "Do not increase model complexity to chase a better R^2 on "
+            "this target without new evidence that more signal exists in "
+            "the available features."
+        ),
+    )
     schema = {
         "model_name": best_name,
         "target": TARGET,
@@ -212,9 +245,10 @@ def main():
         "categorical_features": CATEGORICAL_FEATURES,
         "all_features": FEATURES,
         "notes": "Trained on Q1+Q2 operated flights; predictions clipped at 0.0 minutes at inference.",
+        **metadata,
     }
     with open(MODEL_DIR / "feature_schema.json", "w") as f:
-        json.dump(schema, f, indent=2)
+        json.dump(schema, f, indent=2, default=str)
 
     print(f"\nSaved model to {(MODEL_DIR / 'best_delay_regressor.joblib').relative_to(ROOT)}")
 

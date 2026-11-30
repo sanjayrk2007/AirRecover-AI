@@ -277,3 +277,93 @@ Generated model binaries and datasets are excluded from Git. Training scripts an
 8. Select models using validation data, not test data.
 9. Report multiple metrics for imbalanced classification.
 10. Clearly distinguish historical BTS data from synthetic operational data.
+
+## 12. ML Completion Patch Update (Level 3 Stabilization)
+
+This section records the current state of the ML layer after the Level 3
+completion patch (see `reports/level_3/ml_completion_patch_report.md`
+for the full inspection and rationale). It supersedes the stale claims
+in Sections 9-10 above (which predate cancellation modelling, delay
+regression, and calibration work and are kept only for history).
+
+### 12.1 What exists today
+
+| Component | Status |
+|---|---|
+| Binary delay classification (`DepDel15`) | Deployed (Random Forest, Q1+Q2 trained, Q2-selected). Uncalibrated fallback artifact has always existed; a calibrated, threshold-validated artifact is now produced by `build_calibrated_delay_classifier.py` (see 12.2). |
+| 5-class delay severity classification | **Does not exist in this codebase.** No training script, saved model, or experiment artifact was found anywhere in `src/ml/`, `models/`, or `reports/level_3/`. If this is required, it is new work, not a fix to an existing implementation -- see the patch report. |
+| Delay regression (minutes) | Deployed, but very weak (Q3 retrospective R^2 ~ 0.003). Reported for visibility only; excluded from operational risk-level derivation. |
+| Cancellation prediction (v2) | Deployed. Feature engineering and model/feature-set selection were inspected and found to be leakage-safe and selected via chronological CV folds inside Q1+Q2, not Q3. |
+| Unified inference (`DisruptionPredictor`) | Deployed; risk-level derivation no longer mixes the regression estimate into the same rule as the classifier probability (see 12.3). |
+
+### 12.2 Delay-probability calibration and threshold
+
+`src/ml/build_calibrated_delay_classifier.py` produces the deployable,
+calibrated artifact:
+
+- Same classifier family/hyperparameters as the deployed uncalibrated
+  model (Random Forest), fit on the chronologically-earliest ~85% of
+  Q1+Q2.
+- Calibration (sigmoid vs isotonic vs raw) fit and selected on the
+  chronologically-latest ~15% of Q1+Q2 (a true holdout, never used for
+  fitting), using Brier score as the selection criterion.
+- Operating threshold selected by maximizing F1 on that same Q1+Q2
+  holdout.
+- Q3 used only for a single retrospective report
+  (`reports/level_3/calibration/deployed_calibration_q3_retrospective.csv`),
+  never for selecting the calibration method or threshold.
+- Outputs: `models/delay_classification/calibrated_delay_classifier.joblib`
+  and `models/delay_classification/calibrated_feature_schema.json`.
+
+`inference.py` loads the calibrated artifact when present and uses its
+validated threshold (`delay_threshold_source: "q1q2_holdout_validated"`
+in every prediction). If the calibrated artifact has not been built in
+a given environment, it falls back to the uncalibrated model with an
+explicit `"provisional_unvalidated"` threshold and a warning in every
+prediction's `warnings` list -- this fallback is never silent.
+
+The earlier `calibrate_delay_classifier.py` /
+`analyze_calibrated_thresholds.py` experiment pair is retained for
+historical comparison (see the notes at the top of each file) but does
+not feed the deployed threshold: it calibrated a model trained on only
+80% of Q1, never saved a calibrated artifact, and its threshold search
+was never wired into `inference.py`.
+
+### 12.3 Inference prediction contract
+
+`DisruptionPredictor.predict_batch` / `predict_one` return, per flight:
+
+- `delay_probability` (float, [0,1]) -- calibrated if a calibrated
+  artifact is loaded, otherwise raw.
+- `delay_prediction` (bool) -- `delay_probability >= delay_threshold`.
+- `delay_threshold` / `delay_threshold_source` -- the threshold used
+  and whether it is `"q1q2_holdout_validated"` or
+  `"provisional_unvalidated"`.
+- `delay_severity_minutes` -- regression point estimate, **reported for
+  visibility only**. Not used in `risk_level` or `delay_prediction`.
+- `cancellation_probability` -- low-confidence signal; never a
+  deterministic trigger (see `warnings`).
+- `risk_level` (`LOW`/`MODERATE`/`HIGH`) -- derived **only** from
+  `delay_probability` against `delay_threshold`.
+- `model_versions`, `calibrated`, `warnings` -- enough to tell which
+  artifacts produced a given prediction and what their known
+  limitations are.
+
+Missing required input features raise `ValueError` rather than being
+imputed or treated as "no risk" -- an unscoreable flight is never
+presented as a low-risk one.
+
+### 12.4 Known gaps carried forward
+
+1. No 5-class delay severity classifier exists (see 12.1). Delay
+   magnitude is only available as the low-reliability regression
+   estimate.
+2. The regression model has not been shown to add predictive value
+   over the mean; see `reports/level_3/delay_regression/`.
+3. Q3 2025 has been used in earlier model-selection work across this
+   project and must continue to be treated as a retrospective report
+   only, never a fresh holdout, for any future experiments.
+4. `calibrated_delay_classifier.joblib` must be (re)built by running
+   `build_calibrated_delay_classifier.py` in any environment where it
+   is not already present; `inference.py` degrades gracefully but
+   explicitly to the unvalidated fallback until that is done.

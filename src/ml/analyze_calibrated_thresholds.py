@@ -1,3 +1,11 @@
+# NOTE (ML completion patch): this threshold search runs against
+# calibrate_delay_classifier.py's disconnected experiment artifact
+# (see the note at the top of that file) and its result was never
+# attached to a deployed model or to inference.py. For the threshold
+# actually used in production, see
+# models/delay_classification/calibrated_feature_schema.json, produced
+# by build_calibrated_delay_classifier.py. Kept for historical
+# comparison only.
 from pathlib import Path
 import numpy as np
 import pandas as pd
