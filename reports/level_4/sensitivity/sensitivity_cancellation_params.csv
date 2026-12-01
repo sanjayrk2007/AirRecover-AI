@@ -1,0 +1,17 @@
+cancellation_threshold,cancellation_disruption_min,cancellation_scenario_weight,flights_realizing_cancellation,selected_plan_source,expected_delay_min,objective_value
+0.02,60,0.035882,13,optimized_for_nominal,220.25,254.25
+0.02,120,0.035882,13,optimized_for_nominal,250.39,284.39
+0.02,180,0.035882,13,optimized_for_nominal,280.53,314.53
+0.02,300,0.035882,13,optimized_for_nominal,340.81,374.81
+0.05,60,0.035882,2,optimized_for_nominal,200.15,234.15
+0.05,120,0.035882,2,optimized_for_nominal,206.61,240.61
+0.05,180,0.035882,2,optimized_for_nominal,213.07,247.07
+0.05,300,0.035882,2,optimized_for_nominal,225.99,259.99
+0.1,60,0.035882,0,optimized_for_nominal,194.23,228.23
+0.1,120,0.035882,0,optimized_for_nominal,194.23,228.23
+0.1,180,0.035882,0,optimized_for_nominal,194.23,228.23
+0.1,300,0.035882,0,optimized_for_nominal,194.23,228.23
+0.2,60,0.035882,0,optimized_for_nominal,194.23,228.23
+0.2,120,0.035882,0,optimized_for_nominal,194.23,228.23
+0.2,180,0.035882,0,optimized_for_nominal,194.23,228.23
+0.2,300,0.035882,0,optimized_for_nominal,194.23,228.23

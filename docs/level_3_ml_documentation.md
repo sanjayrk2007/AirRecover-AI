@@ -367,3 +367,27 @@ presented as a low-risk one.
    `build_calibrated_delay_classifier.py` in any environment where it
    is not already present; `inference.py` degrades gracefully but
    explicitly to the unvalidated fallback until that is done.
+
+## 13. Delay-severity scenario alternatives (for OR use)
+
+`src/ml/build_delay_severity_scenarios.py` investigates the narrower
+question raised by gap 2 above: even without a good point estimate, can
+the *conditional distribution* of delay minutes be characterized well
+enough to build defensible disruption-scenario magnitudes for the OR
+layer? It fits and compares, on a Q1+Q2 chronological holdout (never Q3):
+
+1. the existing point regression reused as a degenerate quantile estimate
+   (the baseline this exercise exists to beat),
+2. an empirical bucket-quantile table (delay_probability deciles -> p50/p75/p90
+   of observed `DepDelayMinutes`), and
+3. a gradient-boosted quantile regression over the same features,
+
+using pinball loss and empirical coverage at p50/p75/p90. The winning
+candidate (empirical table preferred on ties, for auditability) is saved
+to `models/delay_severity_scenarios/quantile_table.json` and consumed by
+`src/optimization/scenario_framework.py`. This does **not** supersede or
+improve gap 2 above — it does not claim a better point-estimate R^2 for
+`best_delay_regressor.joblib`, which remains deployed, unchanged, and
+reported for visibility only. See
+`docs/level_4_recovery_optimization_methodology.md` for how this feeds the
+recovery-optimization scenario framework.

@@ -1,112 +1,469 @@
 {
-  "note": "Synthetic integration smoke test: 16 recovery flights scored using five cyclically reused checked-in fixture profiles. Repeated profiles are not independent predictions and this is not a model-performance evaluation.",
-  "ml_input_mapping": [
-    {
-      "flight_id": "F001",
-      "fixture_profile_id": "SYN0"
-    },
-    {
-      "flight_id": "F002",
-      "fixture_profile_id": "SYN1"
-    },
-    {
-      "flight_id": "F003",
-      "fixture_profile_id": "SYN2"
-    },
-    {
-      "flight_id": "F004",
-      "fixture_profile_id": "SYN3"
-    },
-    {
-      "flight_id": "F005",
-      "fixture_profile_id": "SYN4"
-    },
-    {
-      "flight_id": "F006",
-      "fixture_profile_id": "SYN0"
-    },
-    {
-      "flight_id": "F007",
-      "fixture_profile_id": "SYN1"
-    },
-    {
-      "flight_id": "F008",
-      "fixture_profile_id": "SYN2"
-    },
-    {
-      "flight_id": "F009",
-      "fixture_profile_id": "SYN3"
-    },
-    {
-      "flight_id": "F010",
-      "fixture_profile_id": "SYN4"
-    },
-    {
-      "flight_id": "F011",
-      "fixture_profile_id": "SYN0"
-    },
-    {
-      "flight_id": "F012",
-      "fixture_profile_id": "SYN1"
-    },
-    {
-      "flight_id": "F013",
-      "fixture_profile_id": "SYN2"
-    },
-    {
-      "flight_id": "F014",
-      "fixture_profile_id": "SYN3"
-    },
-    {
-      "flight_id": "F015",
-      "fixture_profile_id": "SYN4"
-    },
-    {
-      "flight_id": "F016",
-      "fixture_profile_id": "SYN0"
-    }
-  ],
-  "deterministic_plan": {
-    "F001": "initial_disruption_response",
-    "F002": "accelerated_ground_handling",
-    "F009": "initial_disruption_response",
-    "F010": "rapid_turnaround_team",
-    "F013": "initial_disruption_response"
+  "data_provenance": "Synthetic Level 4 network (generate_synthetic_network.py) scored against a checked-in synthetic feature fixture (tests/fixtures/sample_or_demo_flights.csv). NOT real BTS/AA data. Do not cite these numbers as a real-world performance or savings claim.",
+  "ml_predictions": {
+    "note": "Verbatim DisruptionPredictor output per flight, scored from a SYNTHETIC feature fixture (not real BTS data). delay_threshold_source and warnings below tell you whether the calibrated classifier was available in this environment.",
+    "predictions": [
+      {
+        "flight_id": "F001",
+        "delay_probability": 0.15853,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 12.45,
+        "cancellation_probability": 0.04372,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F002",
+        "delay_probability": 0.33817,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 21.55,
+        "cancellation_probability": 0.03012,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F003",
+        "delay_probability": 0.51271,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 25.59,
+        "cancellation_probability": 0.06091,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F004",
+        "delay_probability": 0.13644,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 17.12,
+        "cancellation_probability": 0.03523,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F005",
+        "delay_probability": 0.51271,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 33.35,
+        "cancellation_probability": 0.02815,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F006",
+        "delay_probability": 0.11941,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 12.08,
+        "cancellation_probability": 0.0215,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F007",
+        "delay_probability": 0.31457,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 14.92,
+        "cancellation_probability": 0.03812,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F008",
+        "delay_probability": 0.49709,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 25.73,
+        "cancellation_probability": 0.07625,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F009",
+        "delay_probability": 0.12538,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 14.75,
+        "cancellation_probability": 0.02375,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F010",
+        "delay_probability": 0.51512,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 32.37,
+        "cancellation_probability": 0.04879,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F011",
+        "delay_probability": 0.15853,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 11.03,
+        "cancellation_probability": 0.04022,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F012",
+        "delay_probability": 0.33817,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 18.09,
+        "cancellation_probability": 0.04933,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F013",
+        "delay_probability": 0.51512,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 24.4,
+        "cancellation_probability": 0.01812,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F014",
+        "delay_probability": 0.13644,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 16.7,
+        "cancellation_probability": 0.01869,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F015",
+        "delay_probability": 0.51512,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 33.07,
+        "cancellation_probability": 0.02799,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F016",
+        "delay_probability": 0.15853,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 10.85,
+        "cancellation_probability": 0.01322,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      }
+    ]
   },
-  "deterministic_delay_min": 75,
-  "deterministic_cost_inr": 17000,
-  "ml_weighted_result": {
-    "selected_plan": {
-      "F001": "initial_disruption_response",
-      "F003": "initial_disruption_response",
-      "F005": "initial_disruption_response",
-      "F008": "initial_disruption_response",
-      "F009": "initial_disruption_response",
-      "F010": "accelerated_ground_handling",
-      "F013": "initial_disruption_response",
-      "F015": "initial_disruption_response"
-    },
-    "expected_propagated_delay_min": 125.3,
-    "total_cost_inr": 30000,
-    "objective_value": 185.3,
-    "scenario_assumptions": [
+  "scenario_assumptions": {
+    "quantile_table_is_fallback": true,
+    "quantile_table_fit_period": null,
+    "quantile_table_source": "FALLBACK_DEFAULT -- NOT fit to data. These numbers are placeholder monotonic values only so the pipeline is runnable out of the box; run `python -m src.ml.build_delay_severity_scenarios` against the real Q1+Q2 processed datasets and commit models/delay_severity_scenarios/quantile_table.json to replace them before using any result for a real decision.",
+    "scenarios": [
       {
-        "name": "nominal_15min",
-        "weight": 0.5,
-        "assumed_disruption_impact_min": 15
+        "scenario": "nominal",
+        "weight": 0.660841,
+        "flights_with_added_disruption": 0,
+        "basis": "No additional disruption beyond already-known initial_delay_minutes."
       },
       {
-        "name": "moderate_30min",
-        "weight": 0.35,
-        "assumed_disruption_impact_min": 30
+        "scenario": "delay_p50",
+        "weight": 0.151638,
+        "flights_with_added_disruption": 13,
+        "basis": "Empirical p50 quantile of DepDelayMinutes conditional on predicted delay_probability bucket"
       },
       {
-        "name": "stress_60min",
-        "weight": 0.15,
-        "assumed_disruption_impact_min": 60
+        "scenario": "delay_p75",
+        "weight": 0.075819,
+        "flights_with_added_disruption": 14,
+        "basis": "Empirical p75 quantile of DepDelayMinutes conditional on predicted delay_probability bucket"
+      },
+      {
+        "scenario": "delay_p90",
+        "weight": 0.045491,
+        "flights_with_added_disruption": 14,
+        "basis": "Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket"
+      },
+      {
+        "scenario": "delay_tail",
+        "weight": 0.030328,
+        "flights_with_added_disruption": 15,
+        "basis": "Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket, extrapolated x1.5 beyond p90 (sparse tail data -- documented assumption, not a fresh fit)"
+      },
+      {
+        "scenario": "cancellation_stress",
+        "weight": 0.035882,
+        "flights_with_added_disruption": 2,
+        "basis": "Flights with predicted cancellation_probability >= 0.05 are assigned a cancellation_disruption_min=180 proxy for downstream operational/passenger disruption, expressed in delay-minutes units so the existing rotation simulator can consume it unchanged. This is a configurable modeling assumption, not a measured cost."
       }
     ],
-    "cancellation_probability_used_for_optimization": false,
-    "regression_severity_used_for_optimization": false
+    "per_scenario_assumptions": {
+      "nominal": {
+        "basis": "No additional disruption beyond already-known initial_delay_minutes."
+      },
+      "delay_p50": {
+        "basis": "Empirical p50 quantile of DepDelayMinutes conditional on predicted delay_probability bucket",
+        "quantile_table_is_fallback": true,
+        "quantile_table_fit_period": null,
+        "band_probability_mass_given_delayed": 0.5
+      },
+      "delay_p75": {
+        "basis": "Empirical p75 quantile of DepDelayMinutes conditional on predicted delay_probability bucket",
+        "quantile_table_is_fallback": true,
+        "quantile_table_fit_period": null,
+        "band_probability_mass_given_delayed": 0.25
+      },
+      "delay_p90": {
+        "basis": "Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket",
+        "quantile_table_is_fallback": true,
+        "quantile_table_fit_period": null,
+        "band_probability_mass_given_delayed": 0.15
+      },
+      "delay_tail": {
+        "basis": "Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket, extrapolated x1.5 beyond p90 (sparse tail data -- documented assumption, not a fresh fit)",
+        "quantile_table_is_fallback": true,
+        "quantile_table_fit_period": null,
+        "band_probability_mass_given_delayed": 0.1
+      },
+      "cancellation_stress": {
+        "basis": "Flights with predicted cancellation_probability >= 0.05 are assigned a cancellation_disruption_min=180 proxy for downstream operational/passenger disruption, expressed in delay-minutes units so the existing rotation simulator can consume it unchanged. This is a configurable modeling assumption, not a measured cost.",
+        "flights_realizing_cancellation": [
+          "F003",
+          "F008"
+        ],
+        "cancellation_probability_used_as": "scenario weight only -- never a deterministic trigger"
+      }
+    },
+    "weights_sum_to_one": true
+  },
+  "optimization_decisions": {
+    "lambda_cost": 0.002,
+    "deterministic_plan": {
+      "F001": "initial_disruption_response",
+      "F002": "accelerated_ground_handling",
+      "F009": "initial_disruption_response",
+      "F010": "rapid_turnaround_team",
+      "F013": "initial_disruption_response"
+    },
+    "deterministic_plan_basis": "optimize_recovery_exact on the nominal (no added disruption) scenario only -- what a recovery system WITHOUT the ML/scenario layer would decide.",
+    "ml_informed_plan": {
+      "F001": "initial_disruption_response",
+      "F002": "accelerated_ground_handling",
+      "F009": "initial_disruption_response",
+      "F010": "rapid_turnaround_team",
+      "F013": "initial_disruption_response"
+    },
+    "ml_informed_plan_source": "optimized_for_nominal",
+    "ml_informed_plan_basis": "optimize_expected_under_ml_scenarios: best candidate plan evaluated against the FULL weighted scenario set in scenario_assumptions.scenarios.",
+    "candidate_plans_evaluated": [
+      {
+        "plan_name": "no_intervention",
+        "expected_delay_min": 332.19,
+        "cost_inr": 0,
+        "objective_value": 332.19
+      },
+      {
+        "plan_name": "manual_plan",
+        "expected_delay_min": 273.52,
+        "cost_inr": 9000,
+        "objective_value": 291.52
+      },
+      {
+        "plan_name": "optimized_for_nominal",
+        "expected_delay_min": 213.07,
+        "cost_inr": 17000,
+        "objective_value": 247.07
+      }
+    ],
+    "plans_are_identical": true
+  },
+  "measured_outcomes": {
+    "note": "Simulated outcomes from re-running simulate_network (a deterministic rotation simulator, not a trained model) for each plan against the scenario set above. These are measurements of the synthetic simulation, not real operational results.",
+    "no_intervention": {
+      "expected_delay_min": 332.19,
+      "cost_inr": 0
+    },
+    "deterministic_plan_under_full_scenario_set": {
+      "expected_delay_min": 213.07,
+      "cost_inr": 17000
+    },
+    "ml_informed_plan_under_full_scenario_set": {
+      "expected_delay_min": 213.07,
+      "cost_inr": 17000
+    },
+    "single_nominal_scenario_comparison_only": {
+      "deterministic_departure_delay_min": 75,
+      "deterministic_cost_inr": 17000
+    }
   }
 }

@@ -57,9 +57,11 @@ Historical BTS data supports machine learning and operational analysis. The reco
 | Level 2 | Historical data engineering and feature preparation | Completed |
 | Level 3 | EDA and ML dataset preparation | Completed |
 | Level 3 | Advanced delay classification experiments | Completed; further analysis ongoing |
-| Level 3 | Threshold analysis and delay regression | Upcoming |
-| Level 4 | Synthetic airline operational environment | Upcoming |
-| Level 5 | Recovery optimisation | Upcoming |
+| Level 3 | Delay-probability calibration and threshold selection | Implemented (`build_calibrated_delay_classifier.py`); the calibrated artifact must be built locally — see Reproducibility. Without it, inference falls back to an explicitly labeled unvalidated threshold. |
+| Level 3 | Delay-minutes regression | Completed; retains a near-zero Q3 R^2 (~0.003) and is reported for visibility only, never used for risk or OR decisions. |
+| Level 3 | Delay-severity scenario alternatives (for OR use) | Implemented (`build_delay_severity_scenarios.py`); evaluates an empirical quantile table and a quantile-regression alternative against the point regression. Requires the artifact to be built locally — see Reproducibility. |
+| Level 4 | Synthetic airline operational environment | Completed (small, fully synthetic 4-aircraft/16-flight single-day network; see Limitations). |
+| Level 5 | Probabilistic scenario framework + recovery optimisation | Implemented (`src/optimization/`); see "Recovery Optimization" below and `docs/level_4_recovery_optimization_methodology.md` for methodology, and Limitations for scale caveats. |
 | Level 6 | Integration, evaluation and deployment | Upcoming |
 
 ## Dataset
@@ -132,29 +134,89 @@ These results use the default classification threshold of 0.5. Threshold optimis
 
 Random Forest is currently the leading candidate. LightGBM remains a strong alternative because of its substantially shorter training time.
 
+## Recovery Optimization (ML-to-OR Pipeline)
+
+The recovery layer (`src/optimization/`) turns ML outputs into a
+probabilistic set of disruption scenarios and optimizes a recovery action
+plan against them, rather than reacting to a single deterministic forecast.
+
+- **Scenario construction** (`scenario_framework.py`): each flight's
+  `delay_probability` and `cancellation_probability` are decomposed into
+  mutually exclusive on-time / delayed / cancelled outcome probabilities
+  that sum to 1. The "delayed" outcome is split into p50/p75/p90(+tail)
+  quantile-based scenarios using an empirical conditional quantile table
+  (fit by `src/ml/build_delay_severity_scenarios.py`) instead of the weak
+  delay-minutes point regression. Cancellation gets its own weighted
+  scenario branch rather than being folded into a delay multiplier.
+- **Optimization** (`optimize_recovery.py`): an exact Pareto-enumeration
+  optimizer generates a candidate plan per scenario; every candidate is
+  then evaluated under the full weighted scenario set and the
+  lowest-expected-objective candidate is selected.
+- **Deterministic vs. ML-informed comparison**
+  (`compare_deterministic_vs_ml_plans.py`): scores a plan built only from
+  known delays against the ML-informed plan, under identical scenarios,
+  budgets, and objective function.
+- **Sensitivity analysis** (`sensitivity_analysis.py`): sweeps budget,
+  `lambda_cost`, the cancellation threshold/disruption-minutes proxy, and
+  the delay-quantile band-mass split, to show how much the recommended
+  plan depends on each assumption.
+- **Reporting** (`run_ml_to_recovery_demo.py`): produces a report that
+  separates ML predictions, scenario assumptions, optimization decisions,
+  and measured (simulated) outcomes into distinct sections, so a reader
+  never has to guess which kind of statement a number represents.
+
+Full methodology, the scenario-weight derivation, and known limitations are
+documented in
+[`docs/level_4_recovery_optimization_methodology.md`](docs/level_4_recovery_optimization_methodology.md).
+
+**Important:** the operational network these scripts run against
+(`data/synthetic/operations/`) is a small, fully synthetic 4-aircraft /
+16-flight / single-day network, and the ML predictions they use are scored
+from a checked-in synthetic feature fixture
+(`tests/fixtures/sample_or_demo_flights.csv`), not real BTS/AA flights. Every
+number these scripts produce is illustrative of the *method*; none of it is
+a real-world performance, delay-reduction, or cost-savings claim.
+
 ## Repository Structure
 
 ```text
 AirRecover-AI/
 ├── data/
+│   └── synthetic/operations/   # small, fully synthetic OR demo network (committed)
 ├── docs/
 │   ├── data_dictionary.md
 │   ├── historical_data_audit.md
-│   └── level_3_ml_documentation.md
+│   ├── level_3_ml_documentation.md
+│   └── level_4_recovery_optimization_methodology.md
+├── models/                     # several artifacts ARE committed (see note below);
+│                                #  build missing ones locally per Reproducibility
 ├── reports/
-│   └── level_3/
-│       ├── figures/
-│       ├── metrics/
-│       └── model_comparison/
+│   ├── level_3/
+│   │   ├── figures/
+│   │   ├── metrics/
+│   │   ├── model_comparison/
+│   │   ├── calibration/
+│   │   └── delay_regression/
+│   └── level_4/
+│       ├── recovery/
+│       └── sensitivity/
 ├── src/
 │   ├── data/
-│   └── ml/
+│   ├── ml/
+│   └── optimization/           # scenario framework, exact optimizer, comparison,
+│                                #  sensitivity analysis, reporting
 ├── tests/
+│   └── fixtures/                # small, checked-in synthetic fixtures for fresh-clone tests
 ├── requirements.txt
 └── README.md
 ```
 
-Raw and processed datasets, the Python virtual environment, and generated model binaries are not intended to be committed to Git.
+Raw and processed datasets and the Python virtual environment are not
+committed to Git. Model artifacts are a partial exception: some are
+committed (for example `models/delay_classification/best_delay_classifier.joblib`)
+so the pipeline is runnable out of the box, while others (the calibrated
+classifier, the delay-severity quantile table) must be built locally — see
+Reproducibility below for exactly which, and why.
 
 ## Setup
 
@@ -187,12 +249,82 @@ pip install -r requirements.txt
 - PR-AUC is used alongside ROC-AUC, precision, recall, and F1.
 - Q3 results are reported as the current test snapshot. Q3 will not be used for further threshold or hyperparameter tuning.
 
+### What runs out of the box vs. what you must build locally
+
+The test suite (`pytest`) and every script under `src/optimization/` run
+immediately after `pip install -r requirements.txt`, using only checked-in
+synthetic fixtures (`tests/fixtures/`, `data/synthetic/operations/`) and the
+committed `best_delay_classifier.joblib` / `best_delay_regressor.joblib` /
+`best_cancellation_classifier.joblib` artifacts:
+
+```bash
+pip install -r requirements.txt
+pytest -q
+python -m src.optimization.run_ml_to_recovery_demo
+python -m src.optimization.compare_deterministic_vs_ml_plans
+python -m src.optimization.sensitivity_analysis
+```
+
+Two artifacts are **not** committed and the above scripts clearly flag when
+they are missing — they fall back to an explicitly labeled
+unvalidated/default behavior rather than failing silently:
+
+1. **Calibrated delay classifier.** Without it, `DisruptionPredictor` uses
+   the uncalibrated classifier at a provisional 0.50 threshold, and labels
+   this as `delay_threshold_source: "provisional_unvalidated"` in every
+   prediction. To build it:
+   ```bash
+   # Requires the full historical data pipeline to have been run first
+   # (raw BTS archives -> clean_historical_data.py -> build_historical_features.py
+   # -> prepare_ml_datasets.py), producing data/processed/ml/modeling/.
+   python -m src.ml.build_calibrated_delay_classifier
+   ```
+2. **Delay-severity quantile table** (used by the OR scenario framework
+   instead of the weak point regression). Without it, `scenario_framework`
+   uses an explicitly labeled `FALLBACK_DEFAULT` table (every scenario
+   built from it is flagged `quantile_table_is_fallback: true`). To build
+   it (also requires the processed data pipeline above):
+   ```bash
+   python -m src.ml.build_delay_severity_scenarios
+   ```
+
+Neither fallback is silently treated as validated anywhere in this
+pipeline — every prediction, scenario, and report surfaces its own
+provenance flag.
+
 ## Documentation
 
 - [Historical Data Dictionary](docs/data_dictionary.md)
 - [Historical Data Audit](docs/historical_data_audit.md)
 - [Level 3 ML Documentation](docs/level_3_ml_documentation.md)
+- [Level 4 Recovery Optimization Methodology](docs/level_4_recovery_optimization_methodology.md)
 - [EDA Report](reports/level_3/eda_report.md)
+
+## Limitations
+
+- The delay-minutes point regression has a Q3 retrospective R^2 of
+  approximately 0.003 and is reported for visibility only; it is never
+  used to derive risk levels or OR scenario magnitudes.
+- The synthetic operational network used by the recovery-optimization
+  scripts is a single-day, 4-aircraft, 16-flight toy network. It exercises
+  the ML-to-OR integration end to end but is too small to demonstrate
+  recovery decisions at a realistic operational scale.
+- The exact recovery optimizer enumerates candidate actions via
+  `itertools.product` across per-aircraft Pareto fronts; this does not
+  scale to a realistic network size and would need a different
+  formulation (e.g. an explicit MILP/CP model or decomposition) before
+  being used on anything beyond the current demo network.
+- Per-flight outcome probabilities in the scenario framework are averaged
+  into one network-wide weight per scenario, which does not model
+  correlation between individual flights' disruptions (see
+  `docs/level_4_recovery_optimization_methodology.md` Section 8 for the
+  full list of recorded limitations).
+- No script in this repository currently evaluates the recovery
+  optimizer against real BTS-derived predictions end to end; doing so
+  requires running the full historical data pipeline locally (raw BTS
+  archives are not committed). All recovery-optimization numbers reported
+  by this repository are illustrative of the method on synthetic data, not
+  a real-world performance or savings claim.
 
 ## Disclaimer
 

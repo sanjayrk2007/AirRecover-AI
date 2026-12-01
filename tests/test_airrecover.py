@@ -234,25 +234,17 @@ def test_ml_to_or_scenario_assumptions_and_alignment():
         flights, aircraft, predictions, lambda_cost=0.002
     )
 
-    assert result["scenario_assumptions"] == [
-        {
-            "name": "nominal_15min",
-            "weight": 0.50,
-            "assumed_disruption_impact_min": 15,
-        },
-        {
-            "name": "moderate_30min",
-            "weight": 0.35,
-            "assumed_disruption_impact_min": 30,
-        },
-        {
-            "name": "stress_60min",
-            "weight": 0.15,
-            "assumed_disruption_impact_min": 60,
-        },
-    ]
-    assert result["cancellation_probability_used_for_optimization"] is False
-    assert result["regression_severity_used_for_optimization"] is False
+    scenario_names = {s["scenario"] for s in result["scenarios"]}
+    assert scenario_names == {
+        "nominal",
+        "delay_p50",
+        "delay_p75",
+        "delay_p90",
+        "delay_tail",
+        "cancellation_stress",
+    }
+    assert sum(s["weight"] for s in result["scenarios"]) == pytest.approx(1.0)
+    assert "scenario_framework_assumptions" in result
     assert np.isfinite(result["objective_value"])
 
 
