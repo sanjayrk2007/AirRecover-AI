@@ -247,3 +247,4 @@ reports/level_3/calibration/calibrated_q2_predictions.csv
 reports/level_3/cancellation_history/cancellation_q1_with_history.csv
 reports/level_3/cancellation_history/cancellation_q2_with_history.csv
 reports/level_3/cancellation_history/cancellation_q3_with_history.csv
+*.patch
