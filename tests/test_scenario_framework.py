@@ -195,23 +195,82 @@ def test_empirical_coverage_matches_known_fraction():
     assert empirical_coverage(y, preds) == pytest.approx(0.5)
 
 
-def test_bucket_quantile_table_is_monotonic_and_well_calibrated():
-    rng = np.random.default_rng(0)
-    probs = rng.uniform(0, 1, 3000)
-    delay = np.maximum(0.0, 10 + 80 * probs + rng.normal(0, 15, 3000))
+def test_bucket_quantile_table_out_of_sample_chronological_holdout():
+    """Fit the empirical quantile table on an earlier chronological slice and
+    verify out-of-sample coverage and sample counts per probability bucket on a
+    later holdout slice (never evaluating on the same data used to fit)."""
+    rng = np.random.default_rng(42)
+    n_total = 4000
+    probs = rng.uniform(0, 1, n_total)
+    delay = np.maximum(0.0, 10 + 80 * probs + rng.normal(0, 15, n_total))
 
-    edges = build_bucket_edges(probs, n_buckets=5)
-    table = empirical_quantile_table(probs, delay, edges)
+    # Chronological split: first 75% fit, final 25% holdout
+    split = 3000
+    fit_probs, holdout_probs = probs[:split], probs[split:]
+    fit_delay, holdout_delay = delay[:split], delay[split:]
+
+    edges = build_bucket_edges(fit_probs, n_buckets=5)
+    table = empirical_quantile_table(fit_probs, fit_delay, edges)
     for row in table:
         assert row["p90"] >= row["p75"] >= row["p50"]
 
-    preds = apply_bucket_table(probs, edges, table)
-    result = evaluate_candidate("empirical", delay, preds)
-    # Well-calibrated-by-construction: coverage should closely match the
-    # target quantile level on the SAME distribution it was fit on.
-    assert result["coverage_p50"] == pytest.approx(0.5, abs=0.02)
-    assert result["coverage_p75"] == pytest.approx(0.75, abs=0.02)
-    assert result["coverage_p90"] == pytest.approx(0.9, abs=0.02)
+    preds = apply_bucket_table(holdout_probs, edges, table)
+    overall = evaluate_candidate("empirical", holdout_delay, preds)
+    assert overall["coverage_p50"] == pytest.approx(0.5, abs=0.05)
+    assert overall["coverage_p75"] == pytest.approx(0.75, abs=0.05)
+    assert overall["coverage_p90"] == pytest.approx(0.9, abs=0.05)
+
+    # Verify per-bucket sample counts and out-of-sample coverage
+    bucket_idx = np.clip(np.searchsorted(edges[1:-1], holdout_probs, side="right"), 0, len(table) - 1)
+    total_holdout = 0
+    for b in range(len(table)):
+        mask = bucket_idx == b
+        count = int(mask.sum())
+        assert count >= 100
+        total_holdout += count
+        cov50 = empirical_coverage(holdout_delay[mask], preds["p50"][mask])
+        cov90 = empirical_coverage(holdout_delay[mask], preds["p90"][mask])
+        assert 0.35 <= cov50 <= 0.65
+        assert 0.80 <= cov90 <= 0.98
+    assert total_holdout == len(holdout_delay)
+
+
+def test_build_network_scenarios_rejects_missing_duplicate_or_invalid_predictions():
+    flights = pd.DataFrame([
+        {"flight_id": "F1", "initial_delay_minutes": 10},
+        {"flight_id": "F2", "initial_delay_minutes": 0},
+    ])
+
+    # Missing flight F2
+    incomplete = pd.DataFrame([{"flight_id": "F1", "delay_probability": 0.4, "cancellation_probability": 0.05}])
+    with pytest.raises(ValueError, match="coverage mismatch"):
+        build_network_scenarios(flights, incomplete)
+
+    # Unexpected extra flight F3
+    unexpected = pd.DataFrame([
+        {"flight_id": "F1", "delay_probability": 0.4, "cancellation_probability": 0.05},
+        {"flight_id": "F2", "delay_probability": 0.2, "cancellation_probability": 0.02},
+        {"flight_id": "F3", "delay_probability": 0.3, "cancellation_probability": 0.01},
+    ])
+    with pytest.raises(ValueError, match="coverage mismatch"):
+        build_network_scenarios(flights, unexpected)
+
+    # Duplicate flight_id
+    duplicate = pd.DataFrame([
+        {"flight_id": "F1", "delay_probability": 0.4, "cancellation_probability": 0.05},
+        {"flight_id": "F1", "delay_probability": 0.5, "cancellation_probability": 0.05},
+    ])
+    with pytest.raises(ValueError, match="duplicate flight_id"):
+        build_network_scenarios(flights, duplicate)
+
+    # Null or out-of-range probabilities
+    for bad_val in (np.nan, -0.1, 1.2, np.inf):
+        bad_df = pd.DataFrame([
+            {"flight_id": "F1", "delay_probability": bad_val, "cancellation_probability": 0.05},
+            {"flight_id": "F2", "delay_probability": 0.2, "cancellation_probability": 0.02},
+        ])
+        with pytest.raises(ValueError):
+            build_network_scenarios(flights, bad_df)
 
 
 def test_point_estimate_used_as_all_quantiles_has_worse_pinball_than_true_quantiles():

@@ -214,6 +214,47 @@ def validate_scenario_weights(scenarios: list[ScenarioSpec], tolerance: float = 
         )
 
 
+def validate_ml_predictions(flights: pd.DataFrame, ml_predictions: pd.DataFrame) -> pd.DataFrame:
+    """Validate that ml_predictions covers flights 1-to-1 with valid [0, 1] probabilities."""
+    required_columns = {"flight_id", "delay_probability", "cancellation_probability"}
+    missing_columns = required_columns - set(ml_predictions.columns)
+    if missing_columns:
+        raise ValueError(f"ML predictions missing required columns: {sorted(missing_columns)}")
+    if flights["flight_id"].isna().any():
+        raise ValueError("Recovery flights contain null flight_id values.")
+    if ml_predictions["flight_id"].isna().any():
+        raise ValueError("ML predictions contain null flight_id values.")
+
+    flight_ids = flights["flight_id"].astype(str)
+    prediction_ids = ml_predictions["flight_id"].astype(str)
+    if flight_ids.duplicated().any():
+        raise ValueError("Recovery flights contain duplicate flight_id values.")
+    if prediction_ids.duplicated().any():
+        raise ValueError("ML predictions contain duplicate flight_id values.")
+
+    missing_ids = set(flight_ids) - set(prediction_ids)
+    unexpected_ids = set(prediction_ids) - set(flight_ids)
+    if missing_ids or unexpected_ids:
+        raise ValueError(
+            "ML prediction coverage mismatch. "
+            f"Missing: {sorted(missing_ids)}; unexpected: {sorted(unexpected_ids)}"
+        )
+
+    validated = ml_predictions.copy()
+    validated["flight_id"] = prediction_ids
+    for col in ("delay_probability", "cancellation_probability"):
+        try:
+            vals = pd.to_numeric(validated[col], errors="raise")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid numeric values in {col}.") from exc
+        if not np.isfinite(vals.to_numpy(dtype=float)).all():
+            raise ValueError(f"Non-finite values found in {col}.")
+        if not vals.between(0.0, 1.0).all():
+            raise ValueError(f"{col} must contain probabilities in [0, 1].")
+        validated[col] = vals
+    return validated
+
+
 def build_network_scenarios(
     flights: pd.DataFrame,
     ml_predictions: pd.DataFrame,
@@ -223,22 +264,23 @@ def build_network_scenarios(
 ) -> list[ScenarioSpec]:
     """Build the full set of probability-weighted network scenarios.
 
-    `ml_predictions` must have columns: flight_id, delay_probability,
-    cancellation_probability (the delay_severity_minutes regression output
-    is intentionally NOT a parameter here -- see module docstring).
+    `ml_predictions` must cover `flights` 1-to-1 with columns: flight_id,
+    delay_probability, cancellation_probability (the delay_severity_minutes
+    regression output is intentionally NOT a parameter here -- see module
+    docstring).
 
     Returns 6 scenarios whose weights sum to 1.0:
       nominal, delay_p50, delay_p75, delay_p90, delay_tail, cancellation_stress
     """
     table = quantile_table if quantile_table is not None else load_quantile_table()
+    validated = validate_ml_predictions(flights, ml_predictions)
 
     merged = flights.merge(
-        ml_predictions[["flight_id", "delay_probability", "cancellation_probability"]],
+        validated[["flight_id", "delay_probability", "cancellation_probability"]],
         on="flight_id",
-        how="left",
+        how="inner",
+        validate="one_to_one",
     )
-    merged["delay_probability"] = merged["delay_probability"].fillna(0.0)
-    merged["cancellation_probability"] = merged["cancellation_probability"].fillna(0.0)
 
     outcomes = merged.apply(
         lambda row: decompose_outcome_probabilities(
@@ -323,13 +365,13 @@ def build_network_scenarios(
         flights=cancel_flights,
         assumptions={
             "basis": (
-                "Flights with predicted cancellation_probability >= "
-                f"{cancellation_threshold} are assigned a "
-                f"cancellation_disruption_min={cancellation_disruption_min} proxy "
-                "for downstream operational/passenger disruption, expressed in "
-                "delay-minutes units so the existing rotation simulator can "
-                "consume it unchanged. This is a configurable modeling "
-                "assumption, not a measured cost."
+                "Threshold-conditioned cancellation stress scenario (NOT a "
+                "stochastic flight-level cancellation simulation): network weight "
+                "equals mean predicted cancellation_probability, while flights with "
+                f"predicted cancellation_probability >= {cancellation_threshold} "
+                f"deterministically receive a {cancellation_disruption_min}-min "
+                "disruption proxy in delay-minutes units so the existing rotation "
+                "simulator can consume it unchanged."
             ),
             "flights_realizing_cancellation": (
                 cancel_flights.loc[cancel_mask, "flight_id"].tolist()

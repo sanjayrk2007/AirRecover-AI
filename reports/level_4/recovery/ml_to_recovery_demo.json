@@ -326,9 +326,9 @@
     ]
   },
   "scenario_assumptions": {
-    "quantile_table_is_fallback": true,
-    "quantile_table_fit_period": null,
-    "quantile_table_source": "FALLBACK_DEFAULT -- NOT fit to data. These numbers are placeholder monotonic values only so the pipeline is runnable out of the box; run `python -m src.ml.build_delay_severity_scenarios` against the real Q1+Q2 processed datasets and commit models/delay_severity_scenarios/quantile_table.json to replace them before using any result for a real decision.",
+    "quantile_table_is_fallback": false,
+    "quantile_table_fit_period": "Q1+Q2 2025, earliest 85% of dates (394,008 records)",
+    "quantile_table_source": "src/ml/build_delay_severity_scenarios.py, delay_probability from calibrated classifier",
     "scenarios": [
       {
         "scenario": "nominal",
@@ -339,13 +339,13 @@
       {
         "scenario": "delay_p50",
         "weight": 0.151638,
-        "flights_with_added_disruption": 13,
+        "flights_with_added_disruption": 5,
         "basis": "Empirical p50 quantile of DepDelayMinutes conditional on predicted delay_probability bucket"
       },
       {
         "scenario": "delay_p75",
         "weight": 0.075819,
-        "flights_with_added_disruption": 14,
+        "flights_with_added_disruption": 13,
         "basis": "Empirical p75 quantile of DepDelayMinutes conditional on predicted delay_probability bucket"
       },
       {
@@ -357,14 +357,14 @@
       {
         "scenario": "delay_tail",
         "weight": 0.030328,
-        "flights_with_added_disruption": 15,
+        "flights_with_added_disruption": 14,
         "basis": "Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket, extrapolated x1.5 beyond p90 (sparse tail data -- documented assumption, not a fresh fit)"
       },
       {
         "scenario": "cancellation_stress",
         "weight": 0.035882,
         "flights_with_added_disruption": 2,
-        "basis": "Flights with predicted cancellation_probability >= 0.05 are assigned a cancellation_disruption_min=180 proxy for downstream operational/passenger disruption, expressed in delay-minutes units so the existing rotation simulator can consume it unchanged. This is a configurable modeling assumption, not a measured cost."
+        "basis": "Threshold-conditioned cancellation stress scenario (NOT a stochastic flight-level cancellation simulation): network weight equals mean predicted cancellation_probability, while flights with predicted cancellation_probability >= 0.05 deterministically receive a 180-min disruption proxy in delay-minutes units so the existing rotation simulator can consume it unchanged."
       }
     ],
     "per_scenario_assumptions": {
@@ -373,30 +373,30 @@
       },
       "delay_p50": {
         "basis": "Empirical p50 quantile of DepDelayMinutes conditional on predicted delay_probability bucket",
-        "quantile_table_is_fallback": true,
-        "quantile_table_fit_period": null,
+        "quantile_table_is_fallback": false,
+        "quantile_table_fit_period": "Q1+Q2 2025, earliest 85% of dates (394,008 records)",
         "band_probability_mass_given_delayed": 0.5
       },
       "delay_p75": {
         "basis": "Empirical p75 quantile of DepDelayMinutes conditional on predicted delay_probability bucket",
-        "quantile_table_is_fallback": true,
-        "quantile_table_fit_period": null,
+        "quantile_table_is_fallback": false,
+        "quantile_table_fit_period": "Q1+Q2 2025, earliest 85% of dates (394,008 records)",
         "band_probability_mass_given_delayed": 0.25
       },
       "delay_p90": {
         "basis": "Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket",
-        "quantile_table_is_fallback": true,
-        "quantile_table_fit_period": null,
+        "quantile_table_is_fallback": false,
+        "quantile_table_fit_period": "Q1+Q2 2025, earliest 85% of dates (394,008 records)",
         "band_probability_mass_given_delayed": 0.15
       },
       "delay_tail": {
         "basis": "Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket, extrapolated x1.5 beyond p90 (sparse tail data -- documented assumption, not a fresh fit)",
-        "quantile_table_is_fallback": true,
-        "quantile_table_fit_period": null,
+        "quantile_table_is_fallback": false,
+        "quantile_table_fit_period": "Q1+Q2 2025, earliest 85% of dates (394,008 records)",
         "band_probability_mass_given_delayed": 0.1
       },
       "cancellation_stress": {
-        "basis": "Flights with predicted cancellation_probability >= 0.05 are assigned a cancellation_disruption_min=180 proxy for downstream operational/passenger disruption, expressed in delay-minutes units so the existing rotation simulator can consume it unchanged. This is a configurable modeling assumption, not a measured cost.",
+        "basis": "Threshold-conditioned cancellation stress scenario (NOT a stochastic flight-level cancellation simulation): network weight equals mean predicted cancellation_probability, while flights with predicted cancellation_probability >= 0.05 deterministically receive a 180-min disruption proxy in delay-minutes units so the existing rotation simulator can consume it unchanged.",
         "flights_realizing_cancellation": [
           "F003",
           "F008"
@@ -428,21 +428,21 @@
     "candidate_plans_evaluated": [
       {
         "plan_name": "no_intervention",
-        "expected_delay_min": 332.19,
+        "expected_delay_min": 359.75,
         "cost_inr": 0,
-        "objective_value": 332.19
+        "objective_value": 359.75
       },
       {
         "plan_name": "manual_plan",
-        "expected_delay_min": 273.52,
+        "expected_delay_min": 296.37,
         "cost_inr": 9000,
-        "objective_value": 291.52
+        "objective_value": 314.37
       },
       {
         "plan_name": "optimized_for_nominal",
-        "expected_delay_min": 213.07,
+        "expected_delay_min": 232.44,
         "cost_inr": 17000,
-        "objective_value": 247.07
+        "objective_value": 266.44
       }
     ],
     "plans_are_identical": true
@@ -450,15 +450,15 @@
   "measured_outcomes": {
     "note": "Simulated outcomes from re-running simulate_network (a deterministic rotation simulator, not a trained model) for each plan against the scenario set above. These are measurements of the synthetic simulation, not real operational results.",
     "no_intervention": {
-      "expected_delay_min": 332.19,
+      "expected_delay_min": 359.75,
       "cost_inr": 0
     },
     "deterministic_plan_under_full_scenario_set": {
-      "expected_delay_min": 213.07,
+      "expected_delay_min": 232.44,
       "cost_inr": 17000
     },
     "ml_informed_plan_under_full_scenario_set": {
-      "expected_delay_min": 213.07,
+      "expected_delay_min": 232.44,
       "cost_inr": 17000
     },
     "single_nominal_scenario_comparison_only": {

@@ -41,14 +41,16 @@ this with:
    parameter. Network-level scenario weights are the mean of these
    per-flight probabilities; `validate_scenario_weights` asserts they sum
    to 1 at runtime (also covered by a unit test).
-3. **Cancellation as its own scenario branch.** `cancellation_probability`
-   is never multiplied into a delay-magnitude formula. It gets a dedicated
-   `cancellation_stress` scenario whose *weight* is the mean predicted
-   cancellation probability across flights, and whose *magnitude* is a
-   configurable `cancellation_disruption_min` proxy applied only to flights
-   whose predicted cancellation probability clears a configurable
-   materiality threshold (default 0.05) — a probability-weighted scenario,
-   never a deterministic per-flight trigger.
+3. **Cancellation as a threshold-conditioned stress scenario.**
+   `cancellation_probability` is never multiplied into a delay-magnitude
+   formula. It gets a dedicated `cancellation_stress` scenario whose
+   *weight* is the mean predicted cancellation probability across flights,
+   and whose *magnitude* is a configurable `cancellation_disruption_min`
+   proxy applied deterministically to flights whose predicted cancellation
+   probability clears a configurable materiality threshold (default 0.05).
+   This is a simplifying, threshold-conditioned scenario assumption — **not**
+   a stochastic flight-level cancellation simulation and never a
+   deterministic per-flight cancellation trigger.
 
 The delay-minutes point regression remains deployed and is still reported
 by `inference.py` for visibility, exactly as before; this layer simply

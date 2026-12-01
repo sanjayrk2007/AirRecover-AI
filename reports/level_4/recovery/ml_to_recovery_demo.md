@@ -23,7 +23,7 @@
 
 ## 2. Scenario Assumptions
 
-- Quantile table is fallback (not fit to real data): **True**
+- Quantile table is fallback (not fit to real data): **False**
 - Weights sum to 1.0: **True**
 
 | Scenario | Weight | Basis |
@@ -33,7 +33,7 @@
 | delay_p75 | 0.0758 | Empirical p75 quantile of DepDelayMinutes conditional on predicted delay_probability bucket |
 | delay_p90 | 0.0455 | Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket |
 | delay_tail | 0.0303 | Empirical p90 quantile of DepDelayMinutes conditional on predicted delay_probability bucket, extrapolated x1.5 beyond p90 (sparse tail data -- documented assumption, not a fresh fit) |
-| cancellation_stress | 0.0359 | Flights with predicted cancellation_probability >= 0.05 are assigned a cancellation_disruption_min=180 proxy for downstream operational/passenger disruption, expressed in delay-minutes units so the existing rotation simulator can consume it unchanged. This is a configurable modeling assumption, not a measured cost. |
+| cancellation_stress | 0.0359 | Threshold-conditioned cancellation stress scenario (NOT a stochastic flight-level cancellation simulation): network weight equals mean predicted cancellation_probability, while flights with predicted cancellation_probability >= 0.05 deterministically receive a 180-min disruption proxy in delay-minutes units so the existing rotation simulator can consume it unchanged. |
 
 ## 3. Optimization Decisions
 
@@ -45,8 +45,8 @@
 
 | Plan | Expected delay (min) | Cost (INR) |
 |---|---:|---:|
-| No intervention | 332.19 | 0 |
-| Deterministic | 213.07 | 17000 |
-| ML-informed | 213.07 | 17000 |
+| No intervention | 359.75 | 0 |
+| Deterministic | 232.44 | 17000 |
+| ML-informed | 232.44 | 17000 |
 
 _Numbers above are simulation measurements on a synthetic network, not real-world results._

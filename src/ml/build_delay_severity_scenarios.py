@@ -255,15 +255,19 @@ def main():
         return apply_bucket_table(probs, edges, bucket_table)
 
     # ---- Candidate 3: gradient-boosted quantile regression ----
+    from sklearn.impute import SimpleImputer
+
     gbm_models = {}
+    X_fit_raw = pd.get_dummies(fit_df[FEATURES], columns=CATEGORICAL_FEATURES)
+    gbm_imputer = SimpleImputer(strategy="median")
+    X_fit = gbm_imputer.fit_transform(X_fit_raw)
     for q in QUANTILE_LEVELS:
         model = GradientBoostingRegressor(
             loss="quantile", alpha=q, n_estimators=150, max_depth=3,
             learning_rate=0.08, random_state=RANDOM_SEED,
         )
-        X_fit = pd.get_dummies(fit_df[FEATURES], columns=CATEGORICAL_FEATURES)
         model.fit(X_fit, fit_df["DepDelayMinutes"])
-        gbm_models[level_key(q)] = (model, X_fit.columns)
+        gbm_models[level_key(q)] = (model, X_fit_raw.columns)
 
     def gbm_preds(df: pd.DataFrame) -> dict[str, np.ndarray]:
         out = {}
@@ -272,7 +276,8 @@ def main():
             model, fit_columns = gbm_models[key]
             X = pd.get_dummies(df[FEATURES], columns=CATEGORICAL_FEATURES)
             X = X.reindex(columns=fit_columns, fill_value=0)
-            out[key] = np.maximum(0.0, model.predict(X))
+            X_imp = gbm_imputer.transform(X)
+            out[key] = np.maximum(0.0, model.predict(X_imp))
         return out
 
     holdout_y = holdout_df["DepDelayMinutes"].to_numpy()

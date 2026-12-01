@@ -1,17 +1,17 @@
 plan_name,expected_delay_min,cost_inr,n_actions,objective_value,infeasible_reason,budget_inr
-no_intervention,332.19,0,0,332.19,,
-manual_plan,273.52,9000,3,291.52,,
-deterministic_nominal_only,213.07,17000,5,247.07,,
-ml_informed,213.07,17000,5,247.07,,
-no_intervention,332.19,0,0,332.19,,10000.0
-manual_plan,273.52,9000,3,291.52,,10000.0
-deterministic_nominal_only,239.51,10000,3,259.51,,10000.0
-ml_informed,239.51,10000,3,259.51,,10000.0
-no_intervention,332.19,0,0,332.19,,6000.0
-manual_plan,273.52,9000,3,,cost 9000 exceeds budget 6000,6000.0
-deterministic_nominal_only,269.17,6000,2,281.17,,6000.0
-ml_informed,269.17,6000,2,281.17,,6000.0
-no_intervention,332.19,0,0,332.19,,3000.0
-manual_plan,273.52,9000,3,,cost 9000 exceeds budget 3000,3000.0
-deterministic_nominal_only,299.17,3000,1,305.17,,3000.0
-ml_informed,299.17,3000,1,305.17,,3000.0
+no_intervention,359.75,0,0,359.75,,
+manual_plan,296.37,9000,3,314.37,,
+deterministic_nominal_only,232.44,17000,5,266.44,,
+ml_informed,232.44,17000,5,266.44,,
+no_intervention,359.75,0,0,359.75,,10000.0
+manual_plan,296.37,9000,3,314.37,,10000.0
+deterministic_nominal_only,262.44,10000,3,282.44,,10000.0
+ml_informed,262.44,10000,3,282.44,,10000.0
+no_intervention,359.75,0,0,359.75,,6000.0
+manual_plan,296.37,9000,3,,cost 9000 exceeds budget 6000,6000.0
+deterministic_nominal_only,293.84,6000,2,305.84,,6000.0
+ml_informed,293.84,6000,2,305.84,,6000.0
+no_intervention,359.75,0,0,359.75,,3000.0
+manual_plan,296.37,9000,3,,cost 9000 exceeds budget 3000,3000.0
+deterministic_nominal_only,325.81,3000,1,331.81,,3000.0
+ml_informed,325.81,3000,1,331.81,,3000.0

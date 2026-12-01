@@ -343,6 +343,9 @@ def optimize_expected_under_ml_scenarios(
             best_exp_delay = exp_delay
             best_cost = cost
 
+    if best_obj == float("inf"):
+        raise ValueError("No feasible recovery plan satisfies the supplied budget.")
+
     return {
         "selected_plan": best_plan,
         "selected_plan_source": best_plan_name,

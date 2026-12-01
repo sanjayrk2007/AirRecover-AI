@@ -1,5 +1,5 @@
 tail_mass_shift,band_mass,selected_plan_source,expected_delay_min,objective_value
--0.05,"{'p50': 0.55, 'p75': 0.25, 'p90': 0.15, 'tail': 0.05}",optimized_for_nominal,198.95,232.95
-0.0,"{'p50': 0.5, 'p75': 0.25, 'p90': 0.15, 'tail': 0.1}",optimized_for_nominal,213.07,247.07
-0.05,"{'p50': 0.45, 'p75': 0.25, 'p90': 0.15, 'tail': 0.15000000000000002}",optimized_for_nominal,227.19,261.19
-0.1,"{'p50': 0.4, 'p75': 0.25, 'p90': 0.15, 'tail': 0.2}",optimized_for_nominal,241.31,275.31
+-0.05,"{'p50': 0.55, 'p75': 0.25, 'p90': 0.15, 'tail': 0.05}",optimized_for_nominal,206.14,240.14
+0.0,"{'p50': 0.5, 'p75': 0.25, 'p90': 0.15, 'tail': 0.1}",optimized_for_nominal,232.44,266.44
+0.05,"{'p50': 0.45, 'p75': 0.25, 'p90': 0.15, 'tail': 0.15000000000000002}",optimized_for_nominal,258.73,292.73
+0.1,"{'p50': 0.4, 'p75': 0.25, 'p90': 0.15, 'tail': 0.2}",optimized_for_nominal,285.02,319.02

@@ -305,3 +305,13 @@ def test_ml_to_or_rejects_invalid_probabilities(column, bad_value):
 
     with pytest.raises(ValueError):
         optimize_expected_under_ml_scenarios(flights, aircraft, predictions)
+
+
+def test_ml_to_or_raises_when_no_plan_satisfies_budget():
+    aircraft, flights = _small_ml_to_or_network()
+    predictions = pd.DataFrame([
+        {"flight_id": "F1", "delay_probability": 0.4, "cancellation_probability": 0.05},
+        {"flight_id": "F2", "delay_probability": 0.6, "cancellation_probability": 0.05},
+    ])
+    with pytest.raises(ValueError, match="No feasible recovery plan satisfies the supplied budget"):
+        optimize_expected_under_ml_scenarios(flights, aircraft, predictions, budget_inr=-1)
