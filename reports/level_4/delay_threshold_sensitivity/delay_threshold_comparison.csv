@@ -1,0 +1,5 @@
+threshold_min,f001_imposed_delay_min,f001_direct_excess_before_propagation_min,solver_status,objective_usd,operated_flights,cancelled_flights,reassigned_flights_count,cancellation_cost_usd,expected_delay_cost_usd,expected_excess_penalty_usd,solver_reported_solve_time_sec,wall_clock_solve_time_sec,rotation_violations,rotation_missing_information,flight_check_failures,b_i_omega_F001_nominal_min,b_i_omega_F001_delay_p50_min,b_i_omega_F001_delay_p75_min,b_i_omega_F001_delay_p90_min,b_i_omega_F001_delay_tail_min,b_i_omega_F001_cancellation_stress_min
+30,120,90,Optimal,2679.41,12,4,4,2400.0,107.9512,171.4608,0.05967998504638672,0.0607,0,0,0,120.0,120.0,120.0,120.0,120.0,120.0
+60,120,60,Optimal,1654.53,16,0,0,0.0,715.8988,938.6316,0.03481602668762207,0.0354,0,0,0,120.0,120.0,120.0,120.0,120.0,120.0
+90,120,30,Optimal,985.9,16,0,0,0.0,715.8988,270.0,0.030151844024658203,0.0307,0,0,0,120.0,120.0,120.0,120.0,120.0,120.0
+120,120,0,Optimal,715.9,16,0,0,0.0,715.8988,0.0,0.03691887855529785,0.0374,0,0,0,120.0,120.0,120.0,120.0,120.0,120.0
