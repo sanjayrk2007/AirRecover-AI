@@ -1,0 +1,7 @@
+{
+  "currency": "USD",
+  "excess_delay_penalty_per_min_usd": 6.00,
+  "source": "SYNTHETIC - illustrative modelling assumption only, approved for Milestone 1 of the MILP v1.0 formulation. These figures preserve the intended relative penalty structure (cancellation >> excess-delay penalty > ordinary delay cost) and are NOT derived from, and must NOT be cited as, actual American Airlines or any other airline's real operating costs. See docs/level_4_milp_formulation.md for full provenance and the frozen mathematical formulation.",
+  "approved_on": "milestone_1",
+  "reference_operating_date_utc": "2026-06-15"
+}

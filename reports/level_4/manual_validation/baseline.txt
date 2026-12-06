@@ -1,0 +1,10 @@
+=== MILP v1.0 END-TO-END RECOVERY DEMONSTRATION ===
+(Costs are illustrative synthetic USD; ML predictions are illustrative placeholders)
+Solver status:              Optimal
+Objective (USD):            $389.52
+Operated flights:           16
+Cancelled flights:          0
+Aircraft reassigned:        0
+Cancellation cost (USD):    $0.00
+Expected delay cost (USD):  $338.72
+Expected excess pen (USD):  $50.80
