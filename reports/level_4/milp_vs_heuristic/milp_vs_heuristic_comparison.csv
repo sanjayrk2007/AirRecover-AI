@@ -1,0 +1,7 @@
+case,f001_initial_delay_min,optimizer,status_or_feasibility,common_expected_usd,cancellation_cost_usd,expected_delay_cost_usd,expected_excess_penalty_usd,heuristic_action_cost_inr,operated_flights,cancelled_flights,reassigned_flights,expected_total_delay_min,expected_flights_over_60_min,runtime_sec,num_variables,num_constraints,notes
+baseline,35,MILP,Optimal,774.2793,0.0,431.695,342.5843,0,16,0,0,359.7458,1.1236,0.1003,334.0,684.0,C1-C10 validated; Optimal
+baseline,35,Heuristic,Feasible (static rotation),607.8594,0.0,278.9225,328.9369,17000,16,0,0,232.4354,1.1236,0.8895,,,selected=optimized_for_nominal
+moderate,120,MILP,Optimal,2005.1716,0.0,796.0219,1209.1497,0,16,0,0,663.3516,4.8699,0.0975,334.0,684.0,C1-C10 validated; Optimal
+moderate,120,Heuristic,Feasible (static rotation),1194.3572,0.0,518.2029,676.1543,24000,16,0,0,431.8358,3.0933,0.8959,,,selected=optimized_for_nominal
+severe,240,MILP,Optimal,2877.9662,2400.0,190.2447,287.7216,0,12,4,4,158.5372,0.8962,0.0952,334.0,684.0,C1-C10 validated; Optimal
+severe,240,Heuristic,Feasible (static rotation),4191.2666,0.0,1070.9858,3120.2808,24000,16,0,0,892.4881,4.8699,0.8977,,,selected=optimized_for_nominal
