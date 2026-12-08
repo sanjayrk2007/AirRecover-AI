@@ -1,0 +1,4 @@
+experiment,condition,cancellation_cost_usd,delay_cost_per_min_usd,excess_delay_penalty_per_min_usd,solver_status,objective_usd,cancellation_component_usd,expected_delay_component_usd,expected_excess_component_usd,operated_flights,cancelled_flights,reassigned_flights,expected_total_delay_min,expected_excess_delay_min,expected_flights_over_60_min,solver_reported_solve_time_sec,wall_clock_solve_time_sec,num_variables,num_constraints
+7A,cancellation_cost_usd_300,300.0,1.2,6.0,Optimal,1346.0536,1200.0,107.9512,38.1024,12,4,4,89.9593,6.3504,0.3528,0.06736898422241211,0.0701,334,684
+7A,cancellation_cost_usd_600,600.0,1.2,6.0,Optimal,1654.5304,0.0,715.8988,938.6316,16,0,0,596.5823,156.4386,4.3528,0.06877994537353516,0.0699,334,684
+7A,cancellation_cost_usd_1200,1200.0,1.2,6.0,Optimal,1654.5304,0.0,715.8988,938.6316,16,0,0,596.5823,156.4386,4.3528,0.05814814567565918,0.0591,334,684
