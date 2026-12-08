@@ -1,0 +1,4 @@
+condition,delay_probability_factor,solver_status,objective_usd,cancellation_cost_usd,expected_delay_cost_usd,expected_excess_penalty_usd,operated_flights,cancelled_flights,reassigned_flights,expected_total_delay_min,expected_flights_over_60_min,runtime_sec,num_variables,num_constraints
+low,0.5,Optimal,1819.63,0.0,732.7614,1086.8685,16,0,0,610.6345,4.4529,0.1097,334,684
+moderate,1.0,Optimal,2005.1716,0.0,796.0219,1209.1497,16,0,0,663.3516,4.8699,0.0966,334,684
+high,2.0,Optimal,2365.8218,0.0,918.9857,1446.8361,16,0,0,765.8214,5.6805,0.1003,334,684

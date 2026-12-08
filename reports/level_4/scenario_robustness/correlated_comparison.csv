@@ -1,0 +1,4 @@
+condition,dfw_weather_probability,dfw_weather_delay_min,solver_status,objective_usd,cancellation_cost_usd,expected_delay_cost_usd,expected_excess_penalty_usd,operated_flights,cancelled_flights,reassigned_flights,expected_total_delay_min,expected_flights_over_60_min,runtime_sec,num_variables,num_constraints
+baseline_independent,0.0,0.0,Optimal,2005.1716,0.0,796.0219,1209.1497,16,0,0,663.3516,4.8699,0.0987,334,684
+dfw_correlated_moderate,0.2,90.0,Optimal,2847.3373,0.0,1016.0175,1831.3197,16,0,0,846.6813,6.2959,0.1229,366,778
+dfw_correlated_high,0.4,90.0,Optimal,3562.7797,2400.0,486.1468,676.633,12,4,4,405.1223,3.7377,0.107,366,778

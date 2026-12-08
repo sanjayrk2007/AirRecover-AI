@@ -1,12 +1,8 @@
-
 from __future__ import annotations
-
 import math
 from collections.abc import Sequence
-
 import pandas as pd
 import pulp
-
 from src.optimization.milp_arcs import build_sequencing_arcs
 from src.optimization.milp_inputs import (
     MilpInputs,

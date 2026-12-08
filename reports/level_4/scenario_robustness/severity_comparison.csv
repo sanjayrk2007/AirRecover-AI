@@ -1,0 +1,4 @@
+condition,f001_initial_delay_min,solver_status,objective_usd,cancellation_cost_usd,expected_delay_cost_usd,expected_excess_penalty_usd,operated_flights,cancelled_flights,reassigned_flights,expected_total_delay_min,expected_flights_over_60_min,runtime_sec,num_variables,num_constraints
+moderate_120m,120,Optimal,2005.1716,0.0,796.0219,1209.1497,16,0,0,663.3516,4.8699,0.0988,334,684
+severe_240m,240,Optimal,2877.9662,2400.0,190.2447,287.7216,12,4,4,158.5372,0.8962,0.0926,334,684
+extreme_360m,360,Optimal,2877.9662,2400.0,190.2447,287.7216,12,4,4,158.5372,0.8962,0.161,334,684
