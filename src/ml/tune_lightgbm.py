@@ -18,7 +18,6 @@ from pathlib import Path
 import json
 import time
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier, early_stopping

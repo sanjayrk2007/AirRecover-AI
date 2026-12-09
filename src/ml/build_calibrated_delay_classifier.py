@@ -37,7 +37,6 @@ Run with: python -m src.ml.build_calibrated_delay_classifier
 from pathlib import Path
 import json
 import sys
-import time
 import warnings
 
 import joblib

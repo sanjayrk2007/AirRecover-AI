@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import scripts.run_cost_sensitivity as run_cost_sensitivity_module
 from scripts.run_cost_sensitivity import (
     BASELINE_CANCELLATION_COST_USD,
     BASELINE_DELAY_COST_PER_MIN_USD,
@@ -126,9 +127,18 @@ def test_output_correctness_of_a_single_configuration():
 # quantity it prices, holding the other two coefficients fixed. This is a
 # property of exact MILP optima (an exchange argument between two optimal
 # solutions at different cost levels), not an empirical heuristic.
+#
+# run_experiment() also writes comparison/plan CSVs to its module-level
+# OUTPUT_DIR (reports/level_4/cost_sensitivity/, tracked in Git). These
+# tests only assert on the returned DataFrame, so OUTPUT_DIR is redirected
+# to a pytest tmp_path for the duration of each test -- otherwise every
+# test run silently overwrites the committed Task 7 experimental results
+# with a fresh (and, across CBC versions/environments, not necessarily
+# identical) MILP re-solve.
 # ---------------------------------------------------------------------------
 
-def test_7a_cancellations_non_increasing_in_cancellation_cost():
+def test_7a_cancellations_non_increasing_in_cancellation_cost(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_cost_sensitivity_module, "OUTPUT_DIR", tmp_path)
     comparison_df = run_experiment("7A")
     sorted_df = comparison_df.sort_values("cancellation_cost_usd")
     cancelled = sorted_df["cancelled_flights"].tolist()
@@ -138,7 +148,8 @@ def test_7a_cancellations_non_increasing_in_cancellation_cost():
     assert (sorted_df["solver_status"] == "Optimal").all()
 
 
-def test_7b_expected_delay_non_increasing_in_delay_cost():
+def test_7b_expected_delay_non_increasing_in_delay_cost(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_cost_sensitivity_module, "OUTPUT_DIR", tmp_path)
     comparison_df = run_experiment("7B")
     sorted_df = comparison_df.sort_values("delay_cost_per_min_usd")
     delay = sorted_df["expected_total_delay_min"].tolist()
@@ -148,7 +159,8 @@ def test_7b_expected_delay_non_increasing_in_delay_cost():
     assert (sorted_df["solver_status"] == "Optimal").all()
 
 
-def test_7c_expected_excess_delay_non_increasing_in_excess_penalty():
+def test_7c_expected_excess_delay_non_increasing_in_excess_penalty(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_cost_sensitivity_module, "OUTPUT_DIR", tmp_path)
     comparison_df = run_experiment("7C")
     sorted_df = comparison_df.sort_values("excess_delay_penalty_per_min_usd")
     excess = sorted_df["expected_excess_delay_min"].tolist()

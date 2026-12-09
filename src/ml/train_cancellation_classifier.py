@@ -2,7 +2,6 @@ from pathlib import Path
 import time
 import warnings
 import joblib
-import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.compose import ColumnTransformer

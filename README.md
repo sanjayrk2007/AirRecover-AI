@@ -177,6 +177,31 @@ from a checked-in synthetic feature fixture
 number these scripts produce is illustrative of the *method*; none of it is
 a real-world performance, delay-reduction, or cost-savings claim.
 
+### MILP v1.0 Validation Experiments (`scripts/`)
+
+These are standalone, validation-only scripts (not production modules) run
+against the exact MILP model in `src/optimization/milp_model.py`:
+
+- **`validate_aircraft_rotations.py`** — aircraft-rotation and turnaround-feasibility
+  validation; read-only with respect to the MILP formulation.
+- **`run_controlled_disruption_tests.py`** — compares MILP v1.0 recovery
+  behaviour under three controlled disruption conditions.
+- **`run_delay_threshold_sensitivity.py`** (Task 3) — sweeps the delay
+  threshold and reuses the rotation-validation and controlled-disruption
+  scripts above.
+- **`benchmark_milp_vs_heuristic.py`** — reproducible benchmark comparing
+  MILP v1.0 against the heuristic recovery optimizer (`optimize_recovery.py`).
+- **`run_scenario_robustness.py`** (Task 6) — Experiments 6A–6C: disruption
+  likelihood, scenario-count, and spatially-correlated-disruption robustness.
+- **`run_cost_sensitivity.py`** (Task 7) — Experiments 7A–7C: sweeps
+  cancellation cost, delay cost, and excess-delay penalty.
+- **`run_scalability_analysis.py`** (Task 8) — scalability analysis across
+  network sizes.
+
+Each writes its comparison/plan CSVs and a markdown report to the matching
+subdirectory under `reports/level_4/`. Run any of them directly, e.g.
+`python -m scripts.run_cost_sensitivity`.
+
 ## Repository Structure
 
 ```text
@@ -239,6 +264,20 @@ Install dependencies:
 ```bash
 pip install -r requirements.txt
 ```
+
+The MILP model (`src/optimization/milp_model.py`) solves with
+[PuLP](https://github.com/coin-or/pulp)'s `COIN_CMD` interface, which
+requires the CBC solver binary to be present on the system (PuLP itself
+is installed via `requirements.txt`, but CBC is not a Python package).
+On Debian/Ubuntu:
+
+```bash
+sudo apt-get install coinor-cbc
+```
+
+Without it, every MILP-based test and script (`tests/test_milp_constraints.py`,
+`scripts/run_cost_sensitivity.py`, etc.) fails with
+`RuntimeError: CBC solver (COIN_CMD) is not available in this environment.`
 
 ## Reproducibility and Evaluation Notes
 

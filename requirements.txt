@@ -7,3 +7,4 @@ matplotlib
 joblib
 xgboost
 lightgbm
+pulp

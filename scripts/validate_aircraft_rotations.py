@@ -405,7 +405,6 @@ def validate_flights(case_result: dict, rotations: dict[str, dict]) -> pd.DataFr
 
     x_val = {k: float(v.value() or 0.0) for k, v in variables["x"].items()}
     y_val = {k: float(v.value() or 0.0) for k, v in variables["y"].items()}
-    u_val = {k: float(v.value() or 0.0) for k, v in variables["u"].items()}
 
     flights = inputs.flights.set_index("flight_id")
     aircraft = inputs.aircraft.set_index("aircraft_id")

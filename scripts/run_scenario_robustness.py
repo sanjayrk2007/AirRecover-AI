@@ -252,8 +252,6 @@ def run_experiment() -> pd.DataFrame:
         "initial_delay_minutes",
     ] = F001_INITIAL_DELAY
 
-    aircraft = load_aircraft()
-
     fixed_predictions = generate_fixed_ml_predictions(flights)
 
     # Construct the reference severity profiles exactly once.

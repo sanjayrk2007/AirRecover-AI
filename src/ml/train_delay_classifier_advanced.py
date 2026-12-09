@@ -3,7 +3,6 @@ import json
 import time
 import warnings
 import joblib
-import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
