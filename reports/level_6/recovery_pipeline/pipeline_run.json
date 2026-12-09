@@ -1,0 +1,963 @@
+{
+  "status": "optimal",
+  "message": "Solver found and independently validated a provably optimal recovery plan.",
+  "failed_stage": null,
+  "run_metadata": {
+    "pipeline_version": "recovery_pipeline_v1",
+    "started_at_utc": "2026-12-09T09:52:44.587577+00:00",
+    "elapsed_sec": 1.539,
+    "time_limit_sec": 60.0,
+    "budget_usd": null,
+    "environment_versions": {
+      "python": "3.14.6",
+      "scikit-learn": "1.9.1",
+      "lightgbm": "4.7.0",
+      "numpy": "2.5.5",
+      "pandas": "3.1.1"
+    },
+    "git_commit": "28a64af"
+  },
+  "ml_predictions": {
+    "note": "Verbatim per-flight output from DisruptionPredictor. Includes the model's own confidence/validity warnings (threshold source, low-confidence labels); these are carried through unmodified.",
+    "predictions": [
+      {
+        "flight_id": "F001",
+        "delay_probability": 0.15853,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 12.45,
+        "cancellation_probability": 0.04372,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F002",
+        "delay_probability": 0.33817,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 21.55,
+        "cancellation_probability": 0.03012,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F003",
+        "delay_probability": 0.51271,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 25.59,
+        "cancellation_probability": 0.06091,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F004",
+        "delay_probability": 0.13644,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 17.12,
+        "cancellation_probability": 0.03523,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F005",
+        "delay_probability": 0.51271,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 33.35,
+        "cancellation_probability": 0.02815,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F006",
+        "delay_probability": 0.11941,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 12.08,
+        "cancellation_probability": 0.0215,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F007",
+        "delay_probability": 0.31457,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 14.92,
+        "cancellation_probability": 0.03812,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F008",
+        "delay_probability": 0.49709,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 25.73,
+        "cancellation_probability": 0.07625,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F009",
+        "delay_probability": 0.12538,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 14.75,
+        "cancellation_probability": 0.02375,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F010",
+        "delay_probability": 0.51512,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 32.37,
+        "cancellation_probability": 0.04879,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F011",
+        "delay_probability": 0.15853,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 11.03,
+        "cancellation_probability": 0.04022,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F012",
+        "delay_probability": 0.33817,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 18.09,
+        "cancellation_probability": 0.04933,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F013",
+        "delay_probability": 0.51512,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 24.4,
+        "cancellation_probability": 0.01812,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F014",
+        "delay_probability": 0.13644,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 16.7,
+        "cancellation_probability": 0.01869,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F015",
+        "delay_probability": 0.51512,
+        "delay_prediction": true,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 33.07,
+        "cancellation_probability": 0.02799,
+        "risk_level": "HIGH",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      },
+      {
+        "flight_id": "F016",
+        "delay_probability": 0.15853,
+        "delay_prediction": false,
+        "delay_threshold": 0.28,
+        "delay_threshold_source": "q1q2_holdout_validated",
+        "delay_severity_minutes": 10.85,
+        "cancellation_probability": 0.01322,
+        "risk_level": "LOW",
+        "model_versions": {
+          "delay_classifier": "random_forest+isotonic_calibration",
+          "delay_regressor": "random_forest",
+          "cancellation_classifier": "lgbm_reg"
+        },
+        "calibrated": true,
+        "warnings": [
+          "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+          "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+        ]
+      }
+    ],
+    "distinct_warnings": [
+      "cancellation_probability is a low-confidence risk signal on BTS schedule+history data; do not treat as a deterministic cancellation trigger.",
+      "delay_severity_minutes is a regression point estimate with very weak retrospective performance (Q3 R^2 ~ 0.003); it is reported for visibility only and is NOT used to derive risk_level or delay_prediction."
+    ],
+    "flights_scored": 16
+  },
+  "scenario_assumptions": {
+    "retained_scenarios": [
+      "cancellation_stress",
+      "delay_p50",
+      "delay_p75",
+      "delay_p90",
+      "delay_tail",
+      "nominal"
+    ],
+    "scenario_weights": {
+      "nominal": 0.660841,
+      "delay_p50": 0.151638,
+      "delay_p75": 0.075819,
+      "delay_p90": 0.045491,
+      "delay_tail": 0.030328,
+      "cancellation_stress": 0.035882
+    },
+    "weights_sum_to_one": true,
+    "objective_upper_bound_usd": 9600.0
+  },
+  "solver_diagnostics": {
+    "solver_status": "Optimal",
+    "has_solution": true,
+    "objective_usd": 774.2793374795399,
+    "solve_time_sec": 0.11144208908081055,
+    "time_limit_sec": 60.0
+  },
+  "independent_validation": {
+    "performed": true,
+    "solver_objective_usd": 774.27933747954,
+    "independent_objective_usd": 774.2793374795401,
+    "absolute_difference_usd": 0.0,
+    "tolerance_usd": 7.7428,
+    "matches_within_tolerance": true
+  },
+  "recovery_decisions": {
+    "aircraft_assignments": [
+      {
+        "flight_id": "F001",
+        "original_aircraft": "AC001",
+        "assigned_aircraft": "AC001",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": true,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F002",
+        "original_aircraft": "AC001",
+        "assigned_aircraft": "AC001",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F003",
+        "original_aircraft": "AC001",
+        "assigned_aircraft": "AC001",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F004",
+        "original_aircraft": "AC001",
+        "assigned_aircraft": "AC001",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": true
+      },
+      {
+        "flight_id": "F005",
+        "original_aircraft": "AC002",
+        "assigned_aircraft": "AC002",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": true,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F006",
+        "original_aircraft": "AC002",
+        "assigned_aircraft": "AC002",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F007",
+        "original_aircraft": "AC002",
+        "assigned_aircraft": "AC002",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F008",
+        "original_aircraft": "AC002",
+        "assigned_aircraft": "AC002",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": true
+      },
+      {
+        "flight_id": "F009",
+        "original_aircraft": "AC003",
+        "assigned_aircraft": "AC003",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": true,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F010",
+        "original_aircraft": "AC003",
+        "assigned_aircraft": "AC003",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F011",
+        "original_aircraft": "AC003",
+        "assigned_aircraft": "AC003",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F012",
+        "original_aircraft": "AC003",
+        "assigned_aircraft": "AC003",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": true
+      },
+      {
+        "flight_id": "F013",
+        "original_aircraft": "AC004",
+        "assigned_aircraft": "AC004",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": true,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F014",
+        "original_aircraft": "AC004",
+        "assigned_aircraft": "AC004",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F015",
+        "original_aircraft": "AC004",
+        "assigned_aircraft": "AC004",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": false
+      },
+      {
+        "flight_id": "F016",
+        "original_aircraft": "AC004",
+        "assigned_aircraft": "AC004",
+        "cancelled": false,
+        "reassigned": false,
+        "is_first_leg": false,
+        "is_last_leg": true
+      }
+    ],
+    "cancellations": [],
+    "reassignments": [],
+    "delays_by_flight_by_scenario": {
+      "F001": {
+        "nominal": {
+          "delay_min": 35.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 35.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 35.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 35.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_tail": {
+          "delay_min": 35.0,
+          "excess_delay_min": 0.0
+        },
+        "cancellation_stress": {
+          "delay_min": 35.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F002": {
+        "nominal": {
+          "delay_min": 20.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 20.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 20.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 52.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_tail": {
+          "delay_min": 78.0,
+          "excess_delay_min": 18.0
+        },
+        "cancellation_stress": {
+          "delay_min": 20.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F003": {
+        "nominal": {
+          "delay_min": 5.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 9.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 41.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 96.0,
+          "excess_delay_min": 36.0
+        },
+        "delay_tail": {
+          "delay_min": 144.0,
+          "excess_delay_min": 84.0
+        },
+        "cancellation_stress": {
+          "delay_min": 180.0,
+          "excess_delay_min": 120.0
+        }
+      },
+      "F004": {
+        "nominal": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 26.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 81.0,
+          "excess_delay_min": 21.0
+        },
+        "delay_tail": {
+          "delay_min": 129.0,
+          "excess_delay_min": 69.0
+        },
+        "cancellation_stress": {
+          "delay_min": 165.0,
+          "excess_delay_min": 105.0
+        }
+      },
+      "F005": {
+        "nominal": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 9.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 41.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 96.0,
+          "excess_delay_min": 36.0
+        },
+        "delay_tail": {
+          "delay_min": 144.0,
+          "excess_delay_min": 84.0
+        },
+        "cancellation_stress": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F006": {
+        "nominal": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 26.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 81.0,
+          "excess_delay_min": 21.0
+        },
+        "delay_tail": {
+          "delay_min": 129.0,
+          "excess_delay_min": 69.0
+        },
+        "cancellation_stress": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F007": {
+        "nominal": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 15.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 66.0,
+          "excess_delay_min": 6.0
+        },
+        "delay_tail": {
+          "delay_min": 114.0,
+          "excess_delay_min": 54.0
+        },
+        "cancellation_stress": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F008": {
+        "nominal": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 9.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 41.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 96.0,
+          "excess_delay_min": 36.0
+        },
+        "delay_tail": {
+          "delay_min": 144.0,
+          "excess_delay_min": 84.0
+        },
+        "cancellation_stress": {
+          "delay_min": 180.0,
+          "excess_delay_min": 120.0
+        }
+      },
+      "F009": {
+        "nominal": {
+          "delay_min": 55.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 55.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 55.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 55.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_tail": {
+          "delay_min": 55.0,
+          "excess_delay_min": 0.0
+        },
+        "cancellation_stress": {
+          "delay_min": 55.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F010": {
+        "nominal": {
+          "delay_min": 40.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 40.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 41.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 96.0,
+          "excess_delay_min": 36.0
+        },
+        "delay_tail": {
+          "delay_min": 144.0,
+          "excess_delay_min": 84.0
+        },
+        "cancellation_stress": {
+          "delay_min": 40.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F011": {
+        "nominal": {
+          "delay_min": 25.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 25.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 26.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 81.0,
+          "excess_delay_min": 21.0
+        },
+        "delay_tail": {
+          "delay_min": 129.0,
+          "excess_delay_min": 69.0
+        },
+        "cancellation_stress": {
+          "delay_min": 25.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F012": {
+        "nominal": {
+          "delay_min": 10.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 10.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 15.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 66.0,
+          "excess_delay_min": 6.0
+        },
+        "delay_tail": {
+          "delay_min": 114.0,
+          "excess_delay_min": 54.0
+        },
+        "cancellation_stress": {
+          "delay_min": 10.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F013": {
+        "nominal": {
+          "delay_min": 20.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 20.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 41.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 96.0,
+          "excess_delay_min": 36.0
+        },
+        "delay_tail": {
+          "delay_min": 144.0,
+          "excess_delay_min": 84.0
+        },
+        "cancellation_stress": {
+          "delay_min": 20.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F014": {
+        "nominal": {
+          "delay_min": 5.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 5.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 26.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 81.0,
+          "excess_delay_min": 21.0
+        },
+        "delay_tail": {
+          "delay_min": 129.0,
+          "excess_delay_min": 69.0
+        },
+        "cancellation_stress": {
+          "delay_min": 5.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F015": {
+        "nominal": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 9.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 41.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 96.0,
+          "excess_delay_min": 36.0
+        },
+        "delay_tail": {
+          "delay_min": 144.0,
+          "excess_delay_min": 84.0
+        },
+        "cancellation_stress": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        }
+      },
+      "F016": {
+        "nominal": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p50": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p75": {
+          "delay_min": 26.0,
+          "excess_delay_min": 0.0
+        },
+        "delay_p90": {
+          "delay_min": 81.0,
+          "excess_delay_min": 21.0
+        },
+        "delay_tail": {
+          "delay_min": 129.0,
+          "excess_delay_min": 69.0
+        },
+        "cancellation_stress": {
+          "delay_min": 0.0,
+          "excess_delay_min": 0.0
+        }
+      }
+    },
+    "cost_breakdown_usd": {
+      "cancellation_cost": 0.0,
+      "expected_delay_cost": 431.7,
+      "expected_excess_penalty": 342.58,
+      "total_objective": 774.28
+    },
+    "operated_flights": 16,
+    "cancelled_flights": 0,
+    "reassigned_flights": 0
+  },
+  "llm_explanation": null
+}
