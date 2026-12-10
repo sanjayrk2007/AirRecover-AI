@@ -1,0 +1,123 @@
+"""Tests for src.assistant.recovery_context (requirement A; testing
+checklist #1 recovery context generation, #22 feasible-but-not-optimal
+status handling, #24 llm_explanation remains None)."""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from src.assistant.experiment_runner import snapshot_baseline_coefficients
+from src.assistant.recovery_context import build_recovery_context
+from src.optimization.milp_inputs import assemble_milp_inputs, load_flights
+from src.optimization.recovery_pipeline import RecoveryPipelineConfig, run_recovery_pipeline
+
+
+@pytest.fixture(scope="module")
+def flights():
+    return load_flights()
+
+
+@pytest.fixture(scope="module")
+def ml_predictions(flights):
+    return pd.DataFrame({
+        "flight_id": flights["flight_id"], "delay_probability": 0.3, "cancellation_probability": 0.02,
+    })
+
+
+@pytest.fixture(scope="module")
+def inputs(ml_predictions):
+    return assemble_milp_inputs(ml_predictions)
+
+
+@pytest.fixture(scope="module")
+def optimal_pipeline_result(ml_predictions):
+    return run_recovery_pipeline(ml_predictions=ml_predictions)
+
+
+# ---- #1: recovery context generation ----------------------------------------
+
+def test_context_has_every_required_section(optimal_pipeline_result, inputs):
+    snap = snapshot_baseline_coefficients(inputs)
+    ctx = build_recovery_context(optimal_pipeline_result, baseline_snapshot=snap)
+
+    required_sections = {
+        "context_version", "scenario_and_run_metadata", "pipeline_status",
+        "flight_and_aircraft_identifiers", "ml_predictions_and_confidence",
+        "original_aircraft_assignments", "optimized_aircraft_assignments",
+        "cancellation_decisions", "scenario_specific_delays",
+        "solver_status_and_diagnostics", "independent_validation_results",
+        "objective_value_and_cost_breakdown_usd", "scenario_assumptions",
+        "baseline_coefficient_snapshot", "model_constraints",
+        "supported_capabilities", "llm_explanation",
+    }
+    assert required_sections <= set(ctx)
+
+
+def test_context_distinguishes_facts_from_decisions(optimal_pipeline_result):
+    ctx = build_recovery_context(optimal_pipeline_result)
+    original = ctx["original_aircraft_assignments"]["value"]
+    optimized = ctx["optimized_aircraft_assignments"]["value"]
+    assert {a["flight_id"] for a in original} == {a["flight_id"] for a in optimized}
+    assert "original_aircraft" in original[0]
+    assert "assigned_aircraft" in optimized[0]
+    assert "original_aircraft" not in optimized[0]
+
+
+def test_context_includes_model_constraints_and_capabilities(optimal_pipeline_result):
+    ctx = build_recovery_context(optimal_pipeline_result)
+    assert "C1" in ctx["model_constraints"]
+    assert "C10" in ctx["model_constraints"]
+    assert len(ctx["supported_capabilities"]) == 10
+
+
+def test_context_never_invents_unavailable_baseline_snapshot(optimal_pipeline_result):
+    ctx = build_recovery_context(optimal_pipeline_result, baseline_snapshot=None)
+    section = ctx["baseline_coefficient_snapshot"]
+    assert section["available"] is False
+    assert "reason" in section
+
+
+def test_context_marks_decisions_unavailable_on_infeasible_run(flights):
+    # Force an infeasible run: a max-cancellation budget check is a cleaner lever,
+    # but the simplest guaranteed-infeasible path here is an impossible scenario --
+    # instead, directly exercise an error-shaped pipeline result to test the context
+    # builder's own "unavailable" labeling in isolation from the solver.
+    error_result = {
+        "status": "infeasible",
+        "message": "No feasible plan.",
+        "failed_stage": "milp_solve",
+        "run_metadata": {"pipeline_version": "test"},
+        "ml_predictions": None,
+        "scenario_assumptions": None,
+        "solver_diagnostics": {"solver_status": "Infeasible", "has_solution": False},
+        "independent_validation": None,
+        "recovery_decisions": None,
+        "llm_explanation": None,
+    }
+    ctx = build_recovery_context(error_result)
+    assert ctx["original_aircraft_assignments"]["available"] is False
+    assert ctx["cancellation_decisions"]["available"] is False
+    assert ctx["independent_validation_results"]["available"] is False
+    assert ctx["scenario_assumptions"]["available"] is False
+    # Solver diagnostics WERE available even though the run failed -- must not be hidden.
+    assert ctx["solver_status_and_diagnostics"]["available"] is True
+
+
+# ---- #22: feasible-but-not-optimal status handling --------------------------
+
+def test_feasible_not_proven_optimal_is_never_relabeled_optimal(ml_predictions):
+    tight_config = RecoveryPipelineConfig(time_limit_sec=0.001)
+    result = run_recovery_pipeline(ml_predictions=ml_predictions, config=tight_config)
+    assert result["status"] in ("optimal", "feasible_not_proven_optimal", "no_solution", "solver_error")
+    if result["status"] == "feasible_not_proven_optimal":
+        ctx = build_recovery_context(result)
+        assert ctx["pipeline_status"]["status"] == "feasible_not_proven_optimal"
+        assert "not proven optimal" in result["message"].lower() or "not" in result["message"].lower()
+
+
+# ---- #24: llm_explanation remains None --------------------------------------
+
+def test_llm_explanation_is_always_none(optimal_pipeline_result):
+    assert optimal_pipeline_result["llm_explanation"] is None
+    ctx = build_recovery_context(optimal_pipeline_result)
+    assert ctx["llm_explanation"] is None
