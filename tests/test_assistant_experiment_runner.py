@@ -171,3 +171,59 @@ def test_two_counterfactuals_from_the_same_inputs_do_not_interfere(inputs):
     plan_b = result_b.extracted["recovery_plan"]
     assert bool(plan_a[plan_a["flight_id"] == "F003"].iloc[0]["cancelled"]) is True
     assert bool(plan_b[plan_b["flight_id"] == "F003"].iloc[0]["cancelled"]) is False
+
+
+# ---- Fix 1: atomic mixed batches; no build/solve for rejected or empty ------
+
+@pytest.fixture
+def no_build_or_solve(monkeypatch):
+    import src.assistant.experiment_runner as runner
+
+    def _boom(*a, **k):
+        raise AssertionError("model build/solve must not happen for a rejected or empty batch")
+
+    monkeypatch.setattr(runner, "build_sequencing_arcs", _boom)
+    monkeypatch.setattr(runner, "build_milp_model", _boom)
+    monkeypatch.setattr(runner, "solve_milp_model", _boom)
+
+
+def test_mixed_valid_and_invalid_batch_is_rejected_atomically(inputs, no_build_or_solve):
+    result = run_counterfactual(inputs, [
+        {"capability": "force_cancel", "params": {"flight_id": "F003"}},
+        {"capability": "force_operate", "params": {"flight_id": "F999"}},
+    ])
+    assert result.status == "rejected"
+    assert result.applied_constraints == ()
+    assert result.extracted is None and result.solve_diagnostics is None
+    assert len(result.rejected_requests) == 1
+
+
+def test_empty_batch_is_rejected_without_build(inputs, no_build_or_solve):
+    result = run_counterfactual(inputs, [])
+    assert result.status == "rejected"
+    assert result.extracted is None
+
+
+@pytest.mark.parametrize("bad", [
+    "force_cancel", 42, None, {"capability": ["x"], "params": {}},
+    {"capability": "force_cancel", "params": "F003"},
+    {"capability": "set_cancellation_penalty", "params": {"cancellation_cost_usd": 700.0}},
+    {"capability": "max_cancellations", "params": {"max_count": True}},
+    {"capability": "max_cancellations", "params": {"max_count": 1.0}},
+])
+def test_malformed_or_non_additive_entries_reject_whole_batch(inputs, no_build_or_solve, bad):
+    result = run_counterfactual(inputs, [{"capability": "force_cancel", "params": {"flight_id": "F003"}}, bad])
+    assert result.status == "rejected"
+    assert result.applied_constraints == ()
+
+
+def test_conflicting_batch_is_rejected_without_build(inputs, no_build_or_solve):
+    result = run_counterfactual(inputs, [
+        {"capability": "force_cancel", "params": {"flight_id": "F003"}},
+        {"capability": "force_operate", "params": {"flight_id": "F003"}},
+    ])
+    assert result.status == "rejected"
+
+
+def test_non_list_batch_is_rejected(inputs, no_build_or_solve):
+    assert run_counterfactual(inputs, None).status == "rejected"

@@ -57,6 +57,7 @@ operating costs. See milp_model_params.json for the full provenance note.
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass
@@ -527,12 +528,42 @@ def assemble_milp_inputs(ml_predictions: pd.DataFrame) -> MilpInputs:
     """Load, validate and assemble every MILP v1.0 input parameter approved
     for Milestone 1. Does NOT build or solve the MILP, and does NOT modify
     the existing heuristic optimizer -- both are explicitly out of scope
-    for this milestone."""
-    flights = load_flights()
-    aircraft = load_aircraft()
-    flight_params = load_milp_flight_params()
-    aircraft_params = load_milp_aircraft_params()
-    model_params = load_milp_model_params()
+    for this milestone.
+
+    Public entrypoint, unchanged: loads the five input sources through this
+    module's loader functions and delegates to
+    `assemble_milp_inputs_from_data`."""
+    return assemble_milp_inputs_from_data(
+        ml_predictions,
+        flights=load_flights(),
+        aircraft=load_aircraft(),
+        flight_params=load_milp_flight_params(),
+        aircraft_params=load_milp_aircraft_params(),
+        model_params=load_milp_model_params(),
+    )
+
+
+def assemble_milp_inputs_from_data(
+    ml_predictions: pd.DataFrame,
+    *,
+    flights: pd.DataFrame,
+    aircraft: pd.DataFrame,
+    flight_params: pd.DataFrame,
+    aircraft_params: pd.DataFrame,
+    model_params: dict,
+) -> MilpInputs:
+    """Same validation and assembly as `assemble_milp_inputs`, but from
+    EXPLICITLY supplied data instead of the module's file loaders. This lets
+    callers (e.g. penalty-sensitivity rebuilds) vary a parameter without
+    monkeypatching module-level loader functions.
+
+    The supplied objects are deep-copied first, so the caller's data is never
+    mutated or aliased by the returned MilpInputs."""
+    flights = flights.copy(deep=True)
+    aircraft = aircraft.copy(deep=True)
+    flight_params = flight_params.copy(deep=True)
+    aircraft_params = aircraft_params.copy(deep=True)
+    model_params = copy.deepcopy(model_params)
 
     validate_operating_date(flights)
     validate_utc_timestamps(flights, ["scheduled_departure_utc", "scheduled_arrival_utc"])

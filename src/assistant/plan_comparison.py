@@ -21,19 +21,31 @@ from src.optimization.common_objective_evaluator import evaluate_common_usd_obje
 
 def evaluate_against_baseline(
     plan_df: pd.DataFrame,
-    scenario_weights: dict[str, float],
     baseline_snapshot: dict[str, Any],
 ):
     """Requirement F: evaluate ONE plan's resulting decisions under the
     EXACT original baseline coefficients (never evaluator defaults -- the
     snapshot's own uniform_* values are used, and this is refused outright
     if the baseline network was not uniform, since the independent
-    evaluator is only meaningful for a uniform per-network cost)."""
+    evaluator is only meaningful for a uniform per-network cost).
+
+    Scenario weights ALWAYS come from `baseline_snapshot["scenario_weights"]`;
+    there is deliberately no caller-supplied weights parameter, so a
+    comparison can never silently use a different scenario distribution
+    than the original run."""
     if not baseline_snapshot.get("uniform_network"):
         raise ValueError(
             "Common-baseline evaluation requires a uniform per-flight cost network "
             "(see baseline_snapshot['uniform_network']); the original run's cost "
             "parameters were not uniform, so this evaluation was not performed."
+        )
+    scenario_weights = baseline_snapshot.get("scenario_weights")
+    if not scenario_weights:
+        raise ValueError("baseline_snapshot is missing a non-empty 'scenario_weights' mapping.")
+    missing_cols = [f"delay_{omega}_min" for omega in scenario_weights if f"delay_{omega}_min" not in plan_df.columns]
+    if missing_cols:
+        raise ValueError(
+            f"Plan is missing scenario delay column(s) required by the baseline snapshot's scenarios: {missing_cols}."
         )
 
     flight_ids = plan_df["flight_id"].astype(str).tolist()
@@ -45,7 +57,7 @@ def evaluate_against_baseline(
     return evaluate_common_usd_objective(
         flight_ids=flight_ids,
         cancelled_by_flight=cancelled_by_flight,
-        scenario_weights=scenario_weights,
+        scenario_weights=dict(scenario_weights),
         scenario_delays_min=scenario_delays_min,
         cancellation_cost_usd=baseline_snapshot["uniform_cancellation_cost_usd"],
         delay_cost_per_min_usd=baseline_snapshot["uniform_delay_cost_per_min_usd"],
@@ -73,7 +85,11 @@ def compare_recovery_plans(
     scenario-specific delays, solver status, each plan's own objective, and
     (when a uniform baseline snapshot is supplied) the common-baseline cost
     for each. Never reports passenger-connection differences -- no
-    passenger itinerary is modeled."""
+    passenger itinerary is modeled.
+
+    `scenario_weights` is used ONLY to decide which scenario-delay columns to
+    diff between the two plans. The common-baseline cost always uses
+    `baseline_snapshot["scenario_weights"]`, never this argument."""
     plan_a = _plan_index(extracted_a)
     plan_b = _plan_index(extracted_b)
     all_flights = sorted(set(plan_a) | set(plan_b))
@@ -127,8 +143,8 @@ def compare_recovery_plans(
 
     if baseline_snapshot is not None:
         try:
-            eval_a = evaluate_against_baseline(extracted_a["recovery_plan"], scenario_weights, baseline_snapshot)
-            eval_b = evaluate_against_baseline(extracted_b["recovery_plan"], scenario_weights, baseline_snapshot)
+            eval_a = evaluate_against_baseline(extracted_a["recovery_plan"], baseline_snapshot)
+            eval_b = evaluate_against_baseline(extracted_b["recovery_plan"], baseline_snapshot)
             result["common_baseline_cost_usd"] = {
                 label_a: round(eval_a.total_expected_cost_usd, 4),
                 label_b: round(eval_b.total_expected_cost_usd, 4),

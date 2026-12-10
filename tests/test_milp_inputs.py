@@ -628,3 +628,48 @@ def test_assemble_milp_inputs_does_not_mutate_original_csvs_on_disk():
     after_flights, after_aircraft = file_hash(FLIGHTS_PATH), file_hash(AIRCRAFT_PATH)
     assert before_flights == after_flights
     assert before_aircraft == after_aircraft
+
+
+# ---- assemble_milp_inputs_from_data (explicit inputs, no loader patching) ----
+
+def _explicit_data():
+    return dict(
+        flights=milp_inputs.load_flights(),
+        aircraft=milp_inputs.load_aircraft(),
+        flight_params=milp_inputs.load_milp_flight_params(),
+        aircraft_params=milp_inputs.load_milp_aircraft_params(),
+        model_params=milp_inputs.load_milp_model_params(),
+    )
+
+
+def _preds():
+    f = milp_inputs.load_flights()
+    return pd.DataFrame({"flight_id": f["flight_id"], "delay_probability": 0.3, "cancellation_probability": 0.02})
+
+
+def test_from_data_matches_assemble_milp_inputs():
+    a = assemble_milp_inputs(_preds())
+    b = milp_inputs.assemble_milp_inputs_from_data(_preds(), **_explicit_data())
+    assert a.objective_upper_bound_usd == b.objective_upper_bound_usd
+    assert a.scenario_weights == b.scenario_weights
+    pd.testing.assert_frame_equal(a.flight_params, b.flight_params)
+    pd.testing.assert_frame_equal(a.compatibility_matrix, b.compatibility_matrix)
+    pd.testing.assert_frame_equal(a.delay_upper_bound_min, b.delay_upper_bound_min)
+
+
+def test_from_data_does_not_mutate_or_alias_caller_data():
+    data = _explicit_data()
+    data["flight_params"]["cancellation_cost_usd"] = 777.0
+    snapshot = data["flight_params"].copy(deep=True)
+    out = milp_inputs.assemble_milp_inputs_from_data(_preds(), **data)
+    assert (out.flight_params["cancellation_cost_usd"] == 777.0).all()
+    pd.testing.assert_frame_equal(data["flight_params"], snapshot)
+    out.flight_params["cancellation_cost_usd"] = 1.0
+    assert (data["flight_params"]["cancellation_cost_usd"] == 777.0).all()
+
+
+def test_from_data_still_validates_inputs():
+    data = _explicit_data()
+    data["flight_params"]["cancellation_cost_usd"] = 0.0
+    with pytest.raises(MilpInputError):
+        milp_inputs.assemble_milp_inputs_from_data(_preds(), **data)

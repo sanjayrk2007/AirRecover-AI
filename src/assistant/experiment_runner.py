@@ -18,7 +18,7 @@ Every experiment here:
 
 Objective-coefficient changes (set_cancellation_penalty / set_delay_penalty)
 are explicitly NOT handled here -- see capability_registry's
-EXECUTION_KIND_REBUILD and sensitivity.run_penalty_experiment, which
+EXECUTION_KIND_REBUILD and sensitivity.run_penalty_rebuild, which
 reassemble MilpInputs from scratch instead of adding a constraint to this
 runner's already-built model.
 """
@@ -103,15 +103,39 @@ def _build_requests(raw_requests: list[dict[str, Any]], inputs: MilpInputs) -> t
     never silently dropped."""
     accepted: list[CounterfactualRequest] = []
     rejected: list[dict[str, Any]] = []
+    if not isinstance(raw_requests, (list, tuple)):
+        rejected.append({
+            "capability": None, "params": {},
+            "errors": ["raw_requests must be a list of {'capability': ..., 'params': {...}} dicts."],
+        })
+        return [], rejected
+
     for raw in raw_requests:
+        if not isinstance(raw, dict):
+            rejected.append({
+                "capability": None, "params": {},
+                "errors": [f"Each request must be a dict; got {type(raw).__name__}."],
+            })
+            continue
         capability = raw.get("capability")
         params = raw.get("params", {})
-        if capability not in CAPABILITIES or CAPABILITIES[capability].execution_kind != EXECUTION_KIND_ADDITIVE:
+        if not isinstance(params, dict):
+            rejected.append({
+                "capability": capability, "params": params,
+                "errors": [f"params must be a dict; got {type(params).__name__}."],
+            })
+            continue
+        if (
+            not isinstance(capability, str)
+            or capability not in CAPABILITIES
+            or CAPABILITIES[capability].execution_kind != EXECUTION_KIND_ADDITIVE
+        ):
             rejected.append({
                 "capability": capability, "params": params,
                 "errors": [
                     f"{capability!r} is not a valid additive-constraint capability for "
-                    "run_counterfactual(); see capability_registry.resolve_capability()."
+                    "run_counterfactual(); penalty capabilities must go through "
+                    "sensitivity.run_penalty_requests(), see capability_registry.resolve_capability()."
                 ],
             })
             continue
@@ -219,7 +243,7 @@ def run_counterfactual(
             rejected_requests=(),
             extracted=None,
             solve_diagnostics=None,
-        )        
+        )
 
     arcs = build_sequencing_arcs(inputs.flights, inputs.aircraft)
     model, variables = build_milp_model(inputs, arcs=arcs, name="AirRecover_counterfactual")

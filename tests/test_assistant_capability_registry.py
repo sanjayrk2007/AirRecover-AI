@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -151,3 +152,40 @@ def test_non_conflicting_requests_pass():
         {"capability": "force_cancel", "params": {"flight_id": "F002"}},
     ]
     assert detect_conflicting_requests(requests) == []
+
+
+# ---- Fix 5: strict max_count / penalty validation ---------------------------
+
+@pytest.mark.parametrize("bad", [True, False, np.bool_(True), 3.0, 2.5, "3", "", None, -1, np.int64(-1), 10**6, [1]])
+def test_max_count_rejects_non_integral_or_out_of_range(inputs, bad):
+    assert not validate_request("max_cancellations", {"max_count": bad}, inputs).ok
+
+
+@pytest.mark.parametrize("good", [0, 1, np.int64(2), np.int32(3), len(load_flights())])
+def test_max_count_accepts_integral_types_including_numpy(inputs, good):
+    result = validate_request("max_cancellations", {"max_count": good}, inputs)
+    assert result.ok
+    assert type(result.normalized_params["max_count"]) is int
+
+
+def test_max_count_above_flight_count_rejected(inputs):
+    assert not validate_request("max_cancellations", {"max_count": len(load_flights()) + 1}, inputs).ok
+
+
+@pytest.mark.parametrize("cap,key", [
+    ("set_cancellation_penalty", "cancellation_cost_usd"), ("set_delay_penalty", "delay_cost_per_min_usd"),
+])
+@pytest.mark.parametrize("bad", [True, False, np.bool_(True), "5", "", None, float("nan"), float("inf"),
+                                 float("-inf"), np.float64("nan"), -0.01, -5, [1.0]])
+def test_penalties_reject_invalid_values(inputs, cap, key, bad):
+    assert not validate_request(cap, {key: bad}, inputs).ok
+
+
+@pytest.mark.parametrize("cap,key", [
+    ("set_cancellation_penalty", "cancellation_cost_usd"), ("set_delay_penalty", "delay_cost_per_min_usd"),
+])
+@pytest.mark.parametrize("good", [0, 1, 2.5, np.int64(3), np.float64(4.5)])
+def test_penalties_accept_finite_nonnegative_numbers(inputs, cap, key, good):
+    result = validate_request(cap, {key: good}, inputs)
+    assert result.ok
+    assert type(result.normalized_params[key]) is float

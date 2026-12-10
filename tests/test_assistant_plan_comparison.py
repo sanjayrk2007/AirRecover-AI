@@ -89,7 +89,7 @@ def test_evaluate_against_baseline_rejects_non_uniform_network(baseline_snapshot
     bad_snapshot = dict(baseline_snapshot)
     bad_snapshot["uniform_network"] = False
     with pytest.raises(ValueError, match="uniform"):
-        evaluate_against_baseline(baseline_extracted["recovery_plan"], inputs.scenario_weights, bad_snapshot)
+        evaluate_against_baseline(baseline_extracted["recovery_plan"], bad_snapshot)
 
 
 def test_comparison_without_baseline_snapshot_omits_common_cost(inputs, baseline_extracted):
@@ -97,3 +97,30 @@ def test_comparison_without_baseline_snapshot_omits_common_cost(inputs, baseline
         baseline_extracted, baseline_extracted, scenario_weights=inputs.scenario_weights,
     )
     assert "common_baseline_cost_usd" not in comparison
+
+
+# ---- Fix 6: common baseline uses the snapshot's own scenario weights ---------
+
+def test_common_baseline_uses_snapshot_weights_not_caller_weights(inputs, baseline_extracted, baseline_snapshot):
+    expected = evaluate_against_baseline(baseline_extracted["recovery_plan"], baseline_snapshot)
+    # Caller-supplied weights are deliberately wrong (all mass on one scenario).
+    names = list(inputs.scenario_weights)
+    bogus = {n: (1.0 if i == 0 else 0.0) for i, n in enumerate(names)}
+    comparison = compare_recovery_plans(
+        baseline_extracted, baseline_extracted,
+        scenario_weights=bogus, baseline_snapshot=baseline_snapshot,
+        label_a="a", label_b="b",
+    )
+    assert comparison["common_baseline_cost_usd"]["a"] == round(expected.total_expected_cost_usd, 4)
+    assert comparison["common_baseline_cost_usd"]["b"] == round(expected.total_expected_cost_usd, 4)
+
+
+def test_evaluate_against_baseline_has_no_caller_weights_parameter(baseline_snapshot, baseline_extracted, inputs):
+    with pytest.raises(TypeError):
+        evaluate_against_baseline(baseline_extracted["recovery_plan"], inputs.scenario_weights, baseline_snapshot)
+
+
+def test_evaluate_against_baseline_rejects_snapshot_without_weights(baseline_snapshot, baseline_extracted):
+    bad = {k: v for k, v in baseline_snapshot.items() if k != "scenario_weights"}
+    with pytest.raises(ValueError, match="scenario_weights"):
+        evaluate_against_baseline(baseline_extracted["recovery_plan"], bad)

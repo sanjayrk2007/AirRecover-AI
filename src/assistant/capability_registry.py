@@ -19,7 +19,8 @@ operation must be executed:
     upper bound U = sum_i C_i^can, which depends on the cancellation cost),
     this REQUIRES reassembling MilpInputs from scratch and rebuilding the
     complete model -- it can never be expressed as an additive constraint
-    on an already-built model. Executed by sensitivity.run_penalty_experiment().
+    on an already-built model. Executed by sensitivity.run_penalty_rebuild() /
+    sensitivity.run_penalty_requests().
   - "orchestration": a workflow that composes other capabilities / modules
     (sensitivity sweeps, plan comparison) rather than touching the MILP
     directly.
@@ -35,7 +36,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-import pandas as pd
+import math
+
+import numpy as np
 
 from src.optimization.milp_inputs import MilpInputs
 
@@ -272,6 +275,41 @@ def _is_compatible(inputs: MilpInputs, flight_id: str, aircraft_id: str) -> bool
     return bool(A_ik.loc[flight_id, aircraft_id] == 1)
 
 
+def validate_max_count(value: Any, n_flights: int) -> tuple[int | None, str | None]:
+    """Strict max_count validation: integral types only (Python int or NumPy
+    integer). bool/np.bool_, floats (even 3.0), strings and None are rejected;
+    so are negatives and values above the flight count. Returns
+    (normalized_int, None) or (None, error_message)."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        return None, f"max_count must be an integer (got {type(value).__name__})."
+    n = int(value)
+    if n < 0:
+        return None, "max_count must be >= 0."
+    if n > n_flights:
+        return None, (
+            f"max_count ({n}) exceeds the total number of flights ({n_flights}); "
+            "this restriction would never bind and is rejected as a likely input error."
+        )
+    return n, None
+
+
+def validate_penalty_value(key: str, value: Any) -> tuple[float | None, str | None]:
+    """Strict penalty validation: a real numeric type (Python int/float or
+    NumPy integer/floating), finite and >= 0. bool/np.bool_, strings, None,
+    NaN and +/-infinity are rejected. Returns (normalized_float, None) or
+    (None, error_message)."""
+    msg = f"{key} must be a finite non-negative number."
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+        return None, msg
+    try:
+        f = float(value)
+    except (OverflowError, ValueError):
+        return None, msg
+    if not math.isfinite(f) or f < 0:
+        return None, msg
+    return f, None
+
+
 def validate_request(capability: str, params: dict[str, Any], inputs: MilpInputs) -> ValidationResult:
     """Validate ONE requested operation's parameters against the real
     flights/aircraft network before any optimization is attempted. Checks,
@@ -315,19 +353,10 @@ def validate_request(capability: str, params: dict[str, Any], inputs: MilpInputs
             errors.append(f"Unknown aircraft_id {aid!r}; not present in the operational network.")
 
     if capability == "max_cancellations":
-        try:
-            n = int(params["max_count"])
-        except (TypeError, ValueError):
-            errors.append("max_count must be an integer.")
-            n = None
-        if n is not None:
-            if n < 0:
-                errors.append("max_count must be >= 0.")
-            elif n > len(flight_ids):
-                errors.append(
-                    f"max_count ({n}) exceeds the total number of flights ({len(flight_ids)}); "
-                    "this restriction would never bind and is rejected as a likely input error."
-                )
+        n, err = validate_max_count(params["max_count"], len(flight_ids))
+        if err is not None:
+            errors.append(err)
+        else:
             normalized["max_count"] = n
 
     if capability in ("require_aircraft", "prohibit_assignment") and not errors:
@@ -353,14 +382,10 @@ def validate_request(capability: str, params: dict[str, Any], inputs: MilpInputs
 
     if capability in ("set_cancellation_penalty", "set_delay_penalty") and not errors:
         key = spec.required_params[0]
-        try:
-            value = float(params[key])
-        except (TypeError, ValueError):
-            errors.append(f"{key} must be a finite non-negative number.")
-            value = None
-        if value is not None:
-            if value < 0 or not pd.notna(value):
-                errors.append(f"{key} must be a finite non-negative number.")
+        value, err = validate_penalty_value(key, params[key])
+        if err is not None:
+            errors.append(err)
+        else:
             normalized[key] = value
 
     return ValidationResult(not errors, capability, normalized, tuple(errors))
