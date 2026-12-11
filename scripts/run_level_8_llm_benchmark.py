@@ -34,6 +34,7 @@ PRIMARY_CONFIG = {
     "top_k": 40,
     "num_ctx": 8192,
     "num_predict": 1024,
+    "think": False,
 }
 
 
@@ -48,6 +49,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--validate-fixtures", action="store_true", help="Generate and validate fixtures only")
     parser.add_argument("--endpoint", default="http://localhost:11434")
     parser.add_argument("--timeout", type=float, default=120.0)
+    parser.add_argument(
+        "--think",
+        choices=("true", "false"),
+        default="false",
+        help="Request Ollama thinking output explicitly (default: false)",
+    )
     parser.add_argument("--overwrite", action="store_true", help="Allow replacing existing benchmark output files")
     return parser.parse_args()
 
@@ -243,11 +250,13 @@ def main() -> int:
         print("--repetitions must be at least 1.", file=sys.stderr)
         return 2
 
+    print("Preparing benchmark fixtures...", flush=True)
     try:
         fixtures = build_benchmark_fixtures()
     except Exception as exc:
         print(f"Fixture generation failed: {exc}", file=sys.stderr)
         return 2
+    print("Benchmark fixtures ready.", flush=True)
 
     try:
         selected = case_selection(fixtures, args)
@@ -286,16 +295,30 @@ def main() -> int:
     configuration["repetitions"] = args.repetitions
     configuration["seed_supplied"] = False
     configuration["seed"] = None
+    configuration["think"] = args.think == "true"
     configuration["primary_configuration"] = args.repetitions == 5
     primary = args.repetitions == 5
+    metadata["think_requested"] = configuration["think"]
+    metadata["token_count_scope"] = (
+        "Ollama reports eval_count for the generated output as a whole; "
+        "per-thinking and per-final-response token counts are unavailable."
+    )
 
     per_case: dict[str, Any] = {}
+    total_invocations = len(selected) * args.repetitions
+    attempted_invocations = 0
     for case_id in selected:
         fixture = fixtures[case_id]
         user_prompt = build_user_prompt(fixture)
         prompt_hash = hash_prompt(SYSTEM_PROMPT, user_prompt)
         runs: list[dict[str, Any]] = []
         for repetition in range(args.repetitions):
+            attempted_invocations += 1
+            progress = (
+                f"[{attempted_invocations}/{total_invocations}] "
+                f"{case_id} repetition {repetition + 1}/{args.repetitions}"
+            )
+            print(f"{progress}: started", flush=True)
             invocation = client.generate(
                 args.model,
                 SYSTEM_PROMPT,
@@ -305,6 +328,7 @@ def main() -> int:
                 top_k=configuration["top_k"],
                 num_ctx=configuration["num_ctx"],
                 num_predict=configuration["num_predict"],
+                think=configuration["think"],
             )
             if invocation.error:
                 runs.append({
@@ -332,7 +356,20 @@ def main() -> int:
                     "total_duration_ns": invocation.total_duration_ns,
                     "prompt_eval_duration_ns": invocation.prompt_eval_duration_ns,
                     "eval_duration_ns": invocation.eval_duration_ns,
+                    "thinking_requested": configuration["think"],
+                    "thinking_output_present": None,
+                    "thinking_char_count": None,
+                    "thinking_token_count": None,
+                    "final_response_nonempty": None,
+                    "final_response_char_count": None,
+                    "final_response_token_count": None,
+                    "done_reason": invocation.done_reason,
                 })
+                print(
+                    f"{progress}: failed after {invocation.total_latency_sec:.1f}s "
+                    f"({invocation.error})",
+                    flush=True,
+                )
                 continue
 
             validation = validate_response(invocation.raw_response, fixture)
@@ -356,7 +393,20 @@ def main() -> int:
                 "total_duration_ns": invocation.total_duration_ns,
                 "prompt_eval_duration_ns": invocation.prompt_eval_duration_ns,
                 "eval_duration_ns": invocation.eval_duration_ns,
+                "thinking_requested": configuration["think"],
+                "thinking_output_present": bool(invocation.thinking_response),
+                "thinking_char_count": len(invocation.thinking_response or ""),
+                "thinking_token_count": None,
+                "final_response_nonempty": bool(invocation.raw_response),
+                "final_response_char_count": len(invocation.raw_response),
+                "final_response_token_count": None,
+                "done_reason": invocation.done_reason,
             })
+            print(
+                f"{progress}: finished in {invocation.total_latency_sec:.1f}s; "
+                f"JSON={validation.valid_json}, semantic={validation.semantic_valid}",
+                flush=True,
+            )
 
         per_case[case_id] = {
             "name": fixture["name"],
@@ -376,6 +426,7 @@ def main() -> int:
     }
     results["aggregate"] = aggregate_results(per_case)
 
+    print("All invocations finished; writing benchmark results...", flush=True)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     json_path = args.output_dir / "level_8_results.json"
     md_path = args.output_dir / "level_8_report.md"

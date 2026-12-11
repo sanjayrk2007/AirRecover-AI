@@ -11,7 +11,7 @@ The LLM is read-only and downstream of optimization:
 - It may not infer missing evidence, relabel a pipeline status, repair a failed validation or claim unsupported operational capability.
 - It may not use general operational knowledge to contradict or supplement the supplied synthetic context.
 
-This benchmark specification and its offline harness are implemented without installing Ollama or Qwen3.5-4B or executing a real model benchmark.
+This specification and offline harness were initially implemented without installing Ollama or Qwen3.5-4B or executing a real model benchmark. Subsequent local runtime checks are recorded in the implementation notes below.
 
 ## 2. System-under-Test Description
 
@@ -526,11 +526,14 @@ No prompt text or model answer may alter the context itself.
   - Context window: `8192`
   - Maximum generated tokens: `1024`
   - Repetitions: `5`
+  - Ollama `think` request field: explicitly set to `false` by default rather than relying on model defaults.
 - These are initial benchmark settings, not claims about model capability.
 - Run every B01–B20 five times in the primary configuration.
 - Record seed only if Ollama exposes and verifies seed support. Otherwise explicitly record `no seed used`.
 - Record temperature, top-p, top-k, context window and maximum output tokens on every run.
 - Record Ollama version, Qwen3.5-4B model tag/digest and runtime platform.
+- Record the requested `think` value, whether Ollama returned a separate thinking field, and `done_reason`.
+- Ollama exposes `eval_count` for generated output and `prompt_eval_count` for the prompt, but does not provide separate token counts for thinking and final-response fields. Store per-field token counts as unavailable rather than infer them.
 - Use one configuration consistently for the primary benchmark; a separate exploratory configuration is not the primary score.
 - Repeat B02 with a clearly simulated-status label.
 
@@ -541,6 +544,7 @@ For every run record:
 - Total wall-clock latency.
 - Time-to-first-token if exposed.
 - Prompt and output token counts.
+- Thinking-field presence and final-response length, while keeping field-specific token counts unavailable unless Ollama supplies them.
 - JSON parse success.
 - Semantic validator outcome.
 - Critical-failure flags.
@@ -737,4 +741,13 @@ PYTHONPATH=. ./.venv/bin/python scripts/run_level_8_llm_benchmark.py --all --mod
 - Production MILP objective functions, constraints, assignment logic and recovery pipeline decisions were not modified.
 - Existing recovery-context semantics and capability execution behavior were not changed.
 - No model was downloaded or pulled.
-- No real Ollama benchmark was executed.
+- The initial full Ollama run and subsequent B01 smoke test are recorded below.
+
+### Ollama thinking smoke test (2026-12-11)
+
+- Local Ollama was `0.30.11`; `qwen3.5:4b` advertises the `thinking` capability. `/api/show` returned `thinking: null`, so the model's default thinking setting was not exposed and could not be determined.
+- Ollama's `/api/generate` accepts `think` as a top-level request field. The harness now explicitly sends `think: false` by default; the B01 smoke request returned HTTP 200.
+- Smoke result: B01, one repetition, `done_reason=stop`, `prompt_eval_count=4098`, and `eval_count=389`. The final response was nonempty and JSON parsing succeeded; schema validation failed on malformed evidence IDs, so semantic validation did not pass.
+- The B01 response cited field paths and registry-like labels instead of evidence IDs. The validator correctly rejected them: the hash-matched model-visible context supplied seven available IDs, all beginning with `ev-`. Prompts now list the exact available IDs for each case and require verbatim copying; unavailable IDs are excluded. The response schema and strict validation are unchanged.
+- The response had no separate `thinking` output. Ollama supplied only aggregate output token counts, not distinct thinking/final-response token counts; per-channel token counts are recorded as unavailable.
+- The earlier 100-call run returned HTTP 200 for all requests, but 96 final responses were empty and all 96 reached `eval_count=1024`. Its original result files are preserved separately from the smoke output.

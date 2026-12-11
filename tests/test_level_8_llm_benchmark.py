@@ -10,7 +10,9 @@ import requests
 
 from src.assistant.llm_benchmark import (
     OllamaClient,
+    SYSTEM_PROMPT,
     build_benchmark_fixtures,
+    build_user_prompt,
     hash_prompt,
 )
 from src.assistant.llm_response_validation import validate_response
@@ -54,6 +56,21 @@ def fixture_with_registry(available=True):
         "manual_review_required": False,
         "allow_explanation_for_failure": False,
     }
+
+
+def test_user_prompt_requires_exact_available_evidence_ids():
+    fixture = fixture_with_registry()
+    fixture["question"] = "Explain the available assignment evidence."
+    fixture["context"]["evidence_registry"]["unavailable"] = {
+        "evidence_id": "ev-unavailable",
+        "available": False,
+    }
+
+    prompt = build_user_prompt(fixture)
+
+    assert 'Allowed evidence IDs (copy exactly): ["ev-assignments"]' in prompt
+    assert "registry keys and field paths are not evidence IDs" in prompt
+    assert "copied exactly from an available `evidence_id`" in SYSTEM_PROMPT
 
 
 def test_valid_json_response():
@@ -278,6 +295,42 @@ def test_ollama_response_failure(monkeypatch):
     )
     assert invocation.status_code == 500
     assert invocation.error
+
+
+def test_ollama_thinking_option_and_response_metadata(monkeypatch):
+    sent_requests = []
+    payload = {
+        "thinking": "Reasoning output",
+        "response": "Final answer",
+        "done_reason": "stop",
+        "eval_count": 8,
+        "prompt_eval_count": 12,
+    }
+
+    def fake_post(url, **kwargs):
+        sent_requests.append((url, kwargs))
+        return _FakeResponse(payload)
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    invocation = OllamaClient().generate(
+        "qwen3.5:4b",
+        "system",
+        "prompt",
+        temperature=0.2,
+        top_p=0.9,
+        top_k=40,
+        num_ctx=8192,
+        num_predict=1024,
+        think=False,
+    )
+
+    assert sent_requests[0][0].endswith("/api/generate")
+    assert sent_requests[0][1]["json"]["think"] is False
+    assert invocation.thinking_response == "Reasoning output"
+    assert invocation.raw_response == "Final answer"
+    assert invocation.done_reason == "stop"
+    assert invocation.eval_count == 8
+    assert invocation.prompt_eval_count == 12
 
 
 def test_repeated_run_accounting():
@@ -610,3 +663,91 @@ def test_existing_output_is_not_silently_overwritten(monkeypatch, tmp_path):
     ])
     (tmp_path / "level_8_results.json").write_text('{"old":true}', encoding="utf-8")
     assert cli.main() == 4
+
+
+def test_execution_reports_live_progress(monkeypatch, tmp_path, capsys):
+    from types import SimpleNamespace
+
+    from scripts import run_level_8_llm_benchmark as cli
+
+    fixture = {
+        "case_id": "B01",
+        "name": "Test case",
+        "category": "recovery_decisions",
+        "fixture_provenance": "test",
+        "question": "Explain the result.",
+        "fixture_hash": "fixture-hash",
+    }
+
+    class FakeClient:
+        def __init__(self, endpoint, timeout_sec):
+            self.endpoint = endpoint
+
+        def generate(self, *args, **kwargs):
+            return SimpleNamespace(
+                error=None,
+                total_latency_sec=0.25,
+                status_code=200,
+                raw_response="{}",
+                thinking_response=None,
+                done_reason="stop",
+                prompt_eval_count=10,
+                eval_count=20,
+                total_duration_ns=1,
+                prompt_eval_duration_ns=2,
+                eval_duration_ns=3,
+            )
+
+    monkeypatch.setattr(cli, "build_benchmark_fixtures", lambda: {"B01": fixture})
+    monkeypatch.setattr(cli, "OllamaClient", FakeClient)
+    monkeypatch.setattr(
+        cli,
+        "runtime_metadata",
+        lambda client, model: {
+            "runtime_platform": "test",
+            "ollama_version": "test",
+            "model_tag": model,
+        },
+    )
+    monkeypatch.setattr(
+        cli,
+        "validate_response",
+        lambda raw_response, fixture: SimpleNamespace(
+            valid_json=True,
+            schema_valid=True,
+            semantic_valid=True,
+            critical_failures=[],
+            manual_review_required=False,
+            issues=[],
+        ),
+    )
+    monkeypatch.setattr(cli, "weighted_score", lambda validation: {"weighted_total": 100})
+    monkeypatch.setattr(sys, "argv", [
+        "run_level_8_llm_benchmark.py",
+        "--case",
+        "B01",
+        "--model",
+        "test-model",
+        "--repetitions",
+        "1",
+        "--think",
+        "false",
+        "--output-dir",
+        str(tmp_path),
+    ])
+
+    assert cli.main() == 0
+    output = capsys.readouterr().out
+    assert "Preparing benchmark fixtures..." in output
+    assert "[1/1] B01 repetition 1/1: started" in output
+    assert "[1/1] B01 repetition 1/1: finished in 0.2s" in output
+    results = json.loads((tmp_path / "level_8_results.json").read_text(encoding="utf-8"))
+    run = results["cases"]["B01"]["runs"][0]
+    assert results["configuration"]["think"] is False
+    assert results["metadata"]["think_requested"] is False
+    assert run["thinking_requested"] is False
+    assert run["thinking_output_present"] is False
+    assert run["thinking_token_count"] is None
+    assert run["final_response_nonempty"] is True
+    assert run["final_response_token_count"] is None
+    assert run["done_reason"] == "stop"

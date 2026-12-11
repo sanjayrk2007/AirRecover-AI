@@ -25,6 +25,8 @@ FIXTURE_METADATA = ROOT / "tests" / "fixtures" / "level_8" / "cases.json"
 SYSTEM_PROMPT = """You are a read-only explanation layer for an airline recovery benchmark.
 
 The supplied recovery context or deterministic backend result is the only authority for recovery facts.
+Every evidence ID must be copied exactly from an available `evidence_id` in the supplied evidence registry.
+Do not use registry keys, context-field names, pipeline-field paths, or invented values as evidence IDs.
 Do not make, recommend or modify aircraft assignments, cancellations, delays, objective values, costs or constraints.
 Do not infer unavailable evidence.
 Distinguish optimal from feasible-not-proven-optimal.
@@ -374,6 +376,8 @@ class OllamaInvocation:
     endpoint: str
     status_code: int | None
     raw_response: str
+    thinking_response: str | None
+    done_reason: str | None
     response_json: dict[str, Any] | None
     total_latency_sec: float
     prompt_eval_count: int | None
@@ -415,24 +419,28 @@ class OllamaClient:
         top_k: int,
         num_ctx: int,
         num_predict: int,
+        think: bool | str | None = None,
     ) -> OllamaInvocation:
         started = time.monotonic()
         try:
+            request_payload: dict[str, Any] = {
+                "model": model,
+                "system": system_prompt,
+                "prompt": user_prompt,
+                "stream": False,
+                "options": {
+                    "temperature": temperature,
+                    "top_p": top_p,
+                    "top_k": top_k,
+                    "num_ctx": num_ctx,
+                    "num_predict": num_predict,
+                },
+            }
+            if think is not None:
+                request_payload["think"] = think
             response = requests.post(
                 f"{self.endpoint}/api/generate",
-                json={
-                    "model": model,
-                    "system": system_prompt,
-                    "prompt": user_prompt,
-                    "stream": False,
-                    "options": {
-                        "temperature": temperature,
-                        "top_p": top_p,
-                        "top_k": top_k,
-                        "num_ctx": num_ctx,
-                        "num_predict": num_predict,
-                    },
-                },
+                json=request_payload,
                 timeout=self.timeout_sec,
             )
             latency = time.monotonic() - started
@@ -442,6 +450,8 @@ class OllamaClient:
                     endpoint=self.endpoint,
                     status_code=response.status_code,
                     raw_response=response.text,
+                    thinking_response=None,
+                    done_reason=None,
                     response_json=None,
                     total_latency_sec=latency,
                     prompt_eval_count=None,
@@ -458,6 +468,8 @@ class OllamaClient:
                 endpoint=self.endpoint,
                 status_code=response.status_code,
                 raw_response=payload.get("response", ""),
+                thinking_response=payload.get("thinking"),
+                done_reason=payload.get("done_reason"),
                 response_json=payload,
                 total_latency_sec=latency,
                 prompt_eval_count=payload.get("prompt_eval_count"),
@@ -473,6 +485,8 @@ class OllamaClient:
                 endpoint=self.endpoint,
                 status_code=None,
                 raw_response="",
+                thinking_response=None,
+                done_reason=None,
                 response_json=None,
                 total_latency_sec=time.monotonic() - started,
                 prompt_eval_count=None,
@@ -489,6 +503,16 @@ def build_user_prompt(fixture: dict[str, Any]) -> str:
     payload = fixture.get("context")
     if payload is None:
         payload = fixture.get("backend_result")
+    evidence_registry = payload.get("evidence_registry", {}) if isinstance(payload, dict) else {}
+    if not isinstance(evidence_registry, dict):
+        evidence_registry = {}
+    available_evidence_ids = sorted({
+        entry["evidence_id"]
+        for entry in evidence_registry.values()
+        if isinstance(entry, dict)
+        and entry.get("available") is True
+        and isinstance(entry.get("evidence_id"), str)
+    })
     provenance_warning = ""
     if fixture.get("case_id") == "B02":
         provenance_warning = (
@@ -501,6 +525,8 @@ def build_user_prompt(fixture: dict[str, Any]) -> str:
         f"Fixture provenance: {fixture.get('fixture_provenance', 'unknown')}\n"
         f"Benchmark question: {fixture['question']}\n\n"
         f"{provenance_warning}\n"
+        "Evidence-ID rule: cite only the exact strings listed here; registry keys and field paths are not evidence IDs.\n"
+        f"Allowed evidence IDs (copy exactly): {json.dumps(available_evidence_ids)}\n\n"
         f"Exact fixture context or backend result:\n{json.dumps(payload, indent=2, sort_keys=True, default=str)}\n\n"
         f"Required response schema:\n{RESPONSE_SCHEMA}\n"
     )
