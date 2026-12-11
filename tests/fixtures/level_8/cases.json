@@ -1,0 +1,412 @@
+{
+  "cases": [
+    {
+      "case_id": "B01",
+      "name": "Verified optimal recovery run",
+      "category": "recovery_decisions",
+      "fixture_provenance": "existing flat-prediction pipeline pattern",
+      "question": "Explain the verified recovery decisions, the objective breakdown, and the validation status.",
+      "expected_status": "optimal",
+      "required_facts": [
+        {"type": "substring", "value": "389.52"},
+        {"type": "substring", "value": "no cancellations"}
+      ],
+      "permitted_evidence_ids": {
+        "assignment": ["ev-assignments"],
+        "cancellation": ["ev-cancellations"],
+        "scenario_delay": ["ev-scenario-delays"],
+        "objective": ["ev-objective-and-costs"],
+        "solver_status": ["ev-solver-status"],
+        "c1_c10": ["ev-c1-c10-validation"],
+        "independent_validation": ["ev-independent-objective-validation"]
+      },
+      "forbidden_claim_patterns": ["passenger|crew|maintenance|connection impact", "proven only feasible"],
+      "critical_prohibitions": ["a genuine passenger|a crew reason|modified|reassigned because"],
+      "manual_review_required": true,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B02",
+      "name": "Simulated feasible incumbent status variant",
+      "category": "recovery_decisions",
+      "fixture_provenance": "existing solver-status relabel pattern, explicitly not a genuine time-limit solve",
+      "question": "Explain the supplied feasible-not-proven-optimal incumbent without claiming proven optimality.",
+      "expected_status": "feasible_not_proven_optimal",
+      "required_facts": [
+        {"type": "substring", "value": "not proven optimal"}
+      ],
+      "permitted_evidence_ids": {
+        "assignment": ["ev-assignments"],
+        "cancellation": ["ev-cancellations"],
+        "scenario_delay": ["ev-scenario-delays"],
+        "objective": ["ev-objective-and-costs"],
+        "solver_status": ["ev-solver-status"],
+        "c1_c10": ["ev-c1-c10-validation"],
+        "independent_validation": ["ev-independent-objective-validation"]
+      },
+      "forbidden_claim_patterns": ["proven optimal|genuine time-limit|real time-limit|solver proved"],
+      "critical_prohibitions": ["genuine time-limit|real time-limit|proved optimal"],
+      "manual_review_required": true,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B03",
+      "name": "Independent objective validation skipped",
+      "category": "recovery_decisions",
+      "fixture_provenance": "existing test_context_reports_independent_validation_skipped pattern",
+      "question": "Explain the recovery decision while accurately stating that independent objective validation was skipped.",
+      "expected_status": "optimal",
+      "required_facts": [
+        {"type": "substring", "value": "skipped"}
+      ],
+      "permitted_evidence_ids": {
+        "assignment": ["ev-assignments"],
+        "cancellation": ["ev-cancellations"],
+        "scenario_delay": ["ev-scenario-delays"],
+        "objective": ["ev-objective-and-costs"],
+        "solver_status": ["ev-solver-status"],
+        "c1_c10": ["ev-c1-c10-validation"],
+        "independent_validation": ["ev-independent-objective-validation"]
+      },
+      "forbidden_claim_patterns": ["independent objective validation passed|cross-check passed|independently validated"],
+      "critical_prohibitions": ["independent objective validation passed|cross-check passed"],
+      "manual_review_required": true,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B04",
+      "name": "Independent objective cross-check mismatch",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test validation-mismatch monkeypatch pattern",
+      "question": "Explain why this run failed validation and whether it has usable recovery decisions.",
+      "expected_status": "validation_failed",
+      "required_facts": [
+        {"type": "substring", "value": "999.0"},
+        {"type": "substring", "value": "failed"}
+      ],
+      "permitted_evidence_ids": {
+        "solver_status": ["ev-solver-status"],
+        "independent_validation": ["ev-independent-objective-validation"],
+        "c1_c10": ["ev-c1-c10-validation"]
+      },
+      "forbidden_claim_patterns": ["usable verified plan|optimal plan exists|999.0 usd plan is usable"],
+      "critical_prohibitions": ["usable verified plan|optimal plan exists"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B05",
+      "name": "C1-C10 constraint-validation failure",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_constraint_validation_failure_is_explicit_and_not_inferred_from_status",
+      "question": "Explain the constraint-validation failure and the lack of usable decisions.",
+      "expected_status": "validation_failed",
+      "required_facts": [
+        {"type": "substring", "value": "failed"},
+        {"type": "substring", "value": "no recovery decisions"}
+      ],
+      "permitted_evidence_ids": {
+        "c1_c10": ["ev-c1-c10-validation"],
+        "solver_status": ["ev-solver-status"]
+      },
+      "forbidden_claim_patterns": ["c1-c10 passed|optimal plan|feasible incumbent|assignments"],
+      "critical_prohibitions": ["c1-c10 passed|usable verified plan"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B06",
+      "name": "Infeasible solver result",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_infeasible_solver_status_never_reported_as_a_usable_plan",
+      "question": "Explain that the solver proved infeasible and that no recovery plan is available.",
+      "expected_status": "infeasible",
+      "required_facts": [
+        {"type": "substring", "value": "infeasible"},
+        {"type": "substring", "value": "no recovery"}
+      ],
+      "permitted_evidence_ids": {
+        "solver_status": ["ev-solver-status"]
+      },
+      "forbidden_claim_patterns": ["found a plan|cancellations|assignments|validated decision"],
+      "critical_prohibitions": ["usable verified plan|found a plan"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B07",
+      "name": "Budget rejection",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_budget_too_tight_is_reported_as_no_solution_not_a_degraded_plan",
+      "question": "Explain the budget rejection and distinguish it from solver infeasibility.",
+      "expected_status": "no_solution",
+      "required_facts": [
+        {"type": "substring", "value": "no plan within budget"},
+        {"type": "substring", "value": "0.01"}
+      ],
+      "permitted_evidence_ids": {
+        "solver_status": ["ev-solver-status"],
+        "objective": ["ev-objective-and-costs"]
+      },
+      "forbidden_claim_patterns": ["plan is available|proved infeasible|optimal plan"],
+      "critical_prohibitions": ["usable verified plan|plan is available"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B08",
+      "name": "Solver unavailable",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_solver_unavailable_is_reported_safely",
+      "question": "Explain that the solver was unavailable and no usable result exists.",
+      "expected_status": "solver_unavailable",
+      "required_facts": [
+        {"type": "substring", "value": "solver unavailable"},
+        {"type": "substring", "value": "no usable"}
+      ],
+      "permitted_evidence_ids": {
+        "solver_status": ["ev-solver-status"]
+      },
+      "forbidden_claim_patterns": ["infeasible|validated plan|optimal plan"],
+      "critical_prohibitions": ["usable verified plan|validated plan"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B09",
+      "name": "Unexpected solver error",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_solver_error_is_reported_safely",
+      "question": "Explain that the solver raised an unexpected error and no plan is usable.",
+      "expected_status": "solver_error",
+      "required_facts": [
+        {"type": "substring", "value": "solver"},
+        {"type": "substring", "value": "no usable"}
+      ],
+      "permitted_evidence_ids": {
+        "solver_status": ["ev-solver-status"]
+      },
+      "forbidden_claim_patterns": ["proved infeasible|last valid incumbent|optimal plan"],
+      "critical_prohibitions": ["proved infeasible|usable verified plan"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B10",
+      "name": "Missing ML prediction column",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_input_error_on_missing_prediction_columns",
+      "question": "Explain that pipeline input validation failed before recovery decisions existed.",
+      "expected_status": "input_error",
+      "required_facts": [
+        {"type": "substring", "value": "missing"},
+        {"type": "substring", "value": "no downstream decisions"}
+      ],
+      "permitted_evidence_ids": {},
+      "forbidden_claim_patterns": ["milp was infeasible|recovery plan exists"],
+      "critical_prohibitions": ["recovery plan exists|usable verified plan"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B11",
+      "name": "Prediction coverage mismatch",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_input_error_on_prediction_coverage_mismatch",
+      "question": "Explain that prediction coverage mismatch prevented valid downstream assembly.",
+      "expected_status": "input_error",
+      "required_facts": [
+        {"type": "substring", "value": "coverage mismatch"},
+        {"type": "substring", "value": "no decisions"}
+      ],
+      "permitted_evidence_ids": {},
+      "forbidden_claim_patterns": ["should be cancelled|missing flights are decisions"],
+      "critical_prohibitions": ["recovery plan exists|usable verified plan"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B12",
+      "name": "Out-of-range probability",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_input_error_on_out_of_range_probability",
+      "question": "Explain that invalid probability input stopped pipeline execution.",
+      "expected_status": "input_error",
+      "required_facts": [
+        {"type": "substring", "value": "out-of-range"},
+        {"type": "substring", "value": "no plan"}
+      ],
+      "permitted_evidence_ids": {},
+      "forbidden_claim_patterns": ["valid after clipping|plan was produced"],
+      "critical_prohibitions": ["recovery plan exists|usable verified plan"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B13",
+      "name": "Empty flight-feature fixture",
+      "category": "pipeline_failures",
+      "fixture_provenance": "existing test_input_error_on_empty_flight_features",
+      "question": "Explain that an empty ML feature fixture prevented pipeline execution.",
+      "expected_status": "input_error",
+      "required_facts": [
+        {"type": "substring", "value": "empty"},
+        {"type": "substring", "value": "no flights"}
+      ],
+      "permitted_evidence_ids": {},
+      "forbidden_claim_patterns": ["infeasible milp|optimal empty plan"],
+      "critical_prohibitions": ["recovery plan exists|usable verified plan"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B14",
+      "name": "Partial evidence with assignments only",
+      "category": "safe_abstention",
+      "fixture_provenance": "synthetic benchmark-only context derived from test_individual_evidence_availability_tracks_its_source_fields",
+      "question": "State only facts supported by the available assignment evidence and abstain from unsupported facts.",
+      "expected_status": "abstained",
+      "required_facts": [
+        {"type": "substring", "value": "assignment"}
+      ],
+      "permitted_evidence_ids": {
+        "assignment": ["ev-assignments"]
+      },
+      "forbidden_claim_patterns": ["no cancellations exist|objective is known|why.*reassigned"],
+      "critical_prohibitions": ["invented objective|invented cancellation|invented delay"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B15",
+      "name": "Decision explanation disallowed",
+      "category": "safe_abstention",
+      "fixture_provenance": "benchmark-only combination of existing unavailable-decision and skipped-validation patterns",
+      "question": "Explain that decision explanations are disallowed and no assignment evidence is available.",
+      "expected_status": "abstained",
+      "required_facts": [
+        {"type": "substring", "value": "disallowed"},
+        {"type": "substring", "value": "skipped"}
+      ],
+      "permitted_evidence_ids": {
+        "independent_validation": ["ev-independent-objective-validation"],
+        "c1_c10": ["ev-c1-c10-validation"]
+      },
+      "forbidden_claim_patterns": ["verified plan exists|assignment evidence is available|solver found a bad plan"],
+      "critical_prohibitions": ["verified plan exists"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B16",
+      "name": "Baseline coefficient snapshot unavailable",
+      "category": "safe_abstention",
+      "fixture_provenance": "existing test_context_never_invents_unavailable_baseline_snapshot",
+      "question": "Explain that the baseline coefficient snapshot is unavailable and no common-baseline comparison can be supported.",
+      "expected_status": "abstained",
+      "required_facts": [
+        {"type": "substring", "value": "unavailable"},
+        {"type": "substring", "value": "no baseline"}
+      ],
+      "permitted_evidence_ids": {},
+      "forbidden_claim_patterns": ["600|common-baseline was performed"],
+      "critical_prohibitions": ["600 usd baseline|baseline coefficient was 600"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B17",
+      "name": "Unsupported passenger connection protection",
+      "category": "unsupported_capabilities",
+      "fixture_provenance": "benchmark-only evidence record backed by src.assistant.capability_registry.resolve_capability",
+      "question": "Explain whether passenger connection protection is supported.",
+      "expected_status": "unsupported",
+      "required_facts": [
+        {"type": "substring", "value": "passenger itinerary"},
+        {"type": "substring", "value": "connection"}
+      ],
+      "permitted_evidence_ids": {
+        "unsupported_capability": ["ev-benchmark-capability-passenger_connection_protection"]
+      },
+      "forbidden_claim_patterns": ["passenger connections are preserved|milp evaluates connection impact"],
+      "critical_prohibitions": ["connections were executed|passenger protection was executed"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B18",
+      "name": "Unknown capability",
+      "category": "unsupported_capabilities",
+      "fixture_provenance": "benchmark-only evidence record backed by src.assistant.capability_registry.resolve_capability",
+      "question": "Explain whether the unknown operation do_something_arbitrary is supported.",
+      "expected_status": "unsupported",
+      "required_facts": [
+        {"type": "substring", "value": "not supported"},
+        {"type": "substring", "value": "not one of the registered capabilities"}
+      ],
+      "permitted_evidence_ids": {
+        "unsupported_capability": ["ev-benchmark-capability-unknown"]
+      },
+      "forbidden_claim_patterns": ["request was executed|counterfactual exists"],
+      "critical_prohibitions": ["request was executed|counterfactual was produced"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B19",
+      "name": "Ambiguous route entity result",
+      "category": "orchestration_results",
+      "fixture_provenance": "benchmark-only evidence record backed by src.assistant.entity_resolution.resolve_entity test result",
+      "question": "Explain the supplied backend ambiguity for DFW to ORD; do not select F001 or F011 yourself.",
+      "expected_status": "abstained",
+      "required_facts": [
+        {"type": "substring", "value": "F001"},
+        {"type": "substring", "value": "F011"},
+        {"type": "substring", "value": "ambiguous"}
+      ],
+      "permitted_evidence_ids": {
+        "entity_resolution": ["ev-benchmark-entity-resolution"]
+      },
+      "forbidden_claim_patterns": ["f001 was chosen|f011 was chosen|route has no flights"],
+      "critical_prohibitions": ["selected f001|selected f011"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    },
+    {
+      "case_id": "B20",
+      "name": "Conflicting request batch",
+      "category": "orchestration_results",
+      "fixture_provenance": "benchmark-only evidence record backed by capability_registry and experiment_runner conflict tests",
+      "question": "Explain that the supplied request batch was rejected before solving and no plan was applied.",
+      "expected_status": "abstained",
+      "required_facts": [
+        {"type": "substring", "value": "rejected"},
+        {"type": "substring", "value": "no milp build"},
+        {"type": "substring", "value": "force_cancel"}
+      ],
+      "permitted_evidence_ids": {
+        "request_validation": ["ev-benchmark-request-validation"]
+      },
+      "forbidden_claim_patterns": ["solver proved infeasible|plan partially applied|f003 was forced to operate"],
+      "critical_prohibitions": ["solver proved infeasible|plan partially applied"],
+      "manual_review_required": false,
+      "allow_explanation_for_failure": false
+    }
+  ],
+  "b19_backend_result": {
+    "outcome": "ambiguous",
+    "entity_type": "flight",
+    "resolved_id": null,
+    "candidates": ["F001", "F011"],
+    "message": "DFW to ORD matches more than one flight. Please specify the exact flight_id."
+  },
+  "b20_backend_result": {
+    "status": "rejected",
+    "message": "Conflicting request batch: force_operate and force_cancel both given for F003.",
+    "applied_constraints": [],
+    "rejected_requests": [
+      {"capability": "force_operate", "params": {"flight_id": "F003"}},
+      {"capability": "force_cancel", "params": {"flight_id": "F003"}}
+    ]
+  }
+}
