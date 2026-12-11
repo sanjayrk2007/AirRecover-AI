@@ -73,6 +73,37 @@ def test_user_prompt_requires_exact_available_evidence_ids():
     assert "copied exactly from an available `evidence_id`" in SYSTEM_PROMPT
 
 
+def test_user_prompt_calls_out_non_evidence_labels():
+    fixture = fixture_with_registry()
+    fixture["question"] = "Explain the available assignment evidence."
+    fixture["context"]["evidence_registry"]["assignments"]["context_field"] = (
+        "optimized_aircraft_assignments"
+    )
+    fixture["context"]["evidence_registry"]["assignments"]["pipeline_field"] = (
+        "recovery_decisions.aircraft_assignments"
+    )
+
+    prompt = build_user_prompt(fixture)
+
+    assert "NOT evidence IDs" in prompt
+    assert "optimized_aircraft_assignments" in prompt
+    assert "recovery_decisions.aircraft_assignments" in prompt
+    non_evidence_line = prompt.split("NOT evidence IDs", 1)[1].split("\n", 1)[0]
+    assert "assignments" in non_evidence_line
+
+
+def test_user_prompt_lists_allowed_fact_types():
+    fixture = fixture_with_registry()
+    fixture["question"] = "Explain the available assignment evidence."
+
+    prompt = build_user_prompt(fixture)
+
+    assert "Allowed values for claims[].facts[].type" in prompt
+    assert '"assignment"' in prompt
+    assert '"cancellation"' in prompt
+    assert '"solver_status"' in prompt
+
+
 def test_valid_json_response():
     result = validate_response(valid_response(), fixture_with_registry())
     assert result.valid_json is True

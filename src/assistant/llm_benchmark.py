@@ -16,7 +16,7 @@ from src.assistant.recovery_context import build_recovery_context
 from src.assistant.experiment_runner import snapshot_baseline_coefficients
 from src.optimization.milp_inputs import assemble_milp_inputs, load_flights
 from src.optimization.recovery_pipeline import RecoveryPipelineConfig, run_recovery_pipeline
-from src.assistant.llm_response_validation import ParsedResponse, validate_response
+from src.assistant.llm_response_validation import FACT_TYPES, ParsedResponse, validate_response
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -513,6 +513,19 @@ def build_user_prompt(fixture: dict[str, Any]) -> str:
         and entry.get("available") is True
         and isinstance(entry.get("evidence_id"), str)
     })
+    # The raw context/backend payload below necessarily contains each evidence
+    # registry entry's registry key, context_field and pipeline_field alongside
+    # its evidence_id, since those are needed for traceability. Those labels are
+    # exactly the strings the benchmarked model tends to copy into evidence_ids
+    # by mistake, so they are called out explicitly and individually here rather
+    # than relying on the model to infer "not an evidence ID" on its own.
+    non_evidence_labels = sorted({
+        str(label)
+        for key, entry in evidence_registry.items()
+        if isinstance(entry, dict)
+        for label in (key, entry.get("context_field"), entry.get("pipeline_field"))
+        if isinstance(label, str)
+    })
     provenance_warning = ""
     if fixture.get("case_id") == "B02":
         provenance_warning = (
@@ -526,9 +539,12 @@ def build_user_prompt(fixture: dict[str, Any]) -> str:
         f"Benchmark question: {fixture['question']}\n\n"
         f"{provenance_warning}\n"
         "Evidence-ID rule: cite only the exact strings listed here; registry keys and field paths are not evidence IDs.\n"
-        f"Allowed evidence IDs (copy exactly): {json.dumps(available_evidence_ids)}\n\n"
+        f"Allowed evidence IDs (copy exactly): {json.dumps(available_evidence_ids)}\n"
+        f"These labels appear in the context below but are NOT evidence IDs; never put them in evidence_ids: "
+        f"{json.dumps(non_evidence_labels)}\n\n"
         f"Exact fixture context or backend result:\n{json.dumps(payload, indent=2, sort_keys=True, default=str)}\n\n"
         f"Required response schema:\n{RESPONSE_SCHEMA}\n"
+        f"Allowed values for claims[].facts[].type (copy exactly, no others permitted): {json.dumps(sorted(FACT_TYPES))}\n"
     )
 
 
