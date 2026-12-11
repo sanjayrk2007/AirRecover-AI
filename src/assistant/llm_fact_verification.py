@@ -222,7 +222,21 @@ def verify_structured_facts(
                         expected = "optimal"
                     elif solver_status == "Feasible":
                         expected = "feasible_not_proven_optimal"
-                if reported == expected:
+                if not isinstance(reported, str) or not reported:
+                    report.unverifiable.append(FactVerification(
+                        outcome="unverifiable",
+                        text=text,
+                        evidence_ids=tuple(required_evidence),
+                        reason="solver_status fact is missing the required 'value' field.",
+                    ))
+                elif expected is None:
+                    report.unverifiable.append(FactVerification(
+                        outcome="unverifiable",
+                        text=text,
+                        evidence_ids=tuple(required_evidence),
+                        reason="Pipeline/solver status is unavailable in this fixture.",
+                    ))
+                elif reported == expected:
                     report.verified.append(FactVerification("verified", text, tuple(required_evidence), "Solver/pipeline status matches."))
                 else:
                     report.contradicted.append(FactVerification("contradicted", text, tuple(required_evidence), f"Expected status {expected}, not {reported}."))
@@ -262,7 +276,21 @@ def verify_structured_facts(
                 reported = fact.get("status")
                 validation = (context.get("validation_metadata") or {}).get("independent_objective_validation")
                 expected = validation.get("status") if isinstance(validation, dict) else None
-                if reported == expected:
+                if not isinstance(reported, str) or not reported:
+                    report.unverifiable.append(FactVerification(
+                        outcome="unverifiable",
+                        text=text,
+                        evidence_ids=tuple(required_evidence),
+                        reason="independent_validation fact is missing the required 'status' field.",
+                    ))
+                elif expected is None:
+                    report.unverifiable.append(FactVerification(
+                        outcome="unverifiable",
+                        text=text,
+                        evidence_ids=tuple(required_evidence),
+                        reason="Independent-validation metadata is unavailable in this fixture.",
+                    ))
+                elif reported == expected:
                     report.verified.append(FactVerification("verified", text, tuple(required_evidence), "Independent-validation status matches."))
                 else:
                     report.contradicted.append(FactVerification("contradicted", text, tuple(required_evidence), f"Independent-validation status is {expected}, not {reported}."))
@@ -271,7 +299,21 @@ def verify_structured_facts(
                 reported = fact.get("outcome")
                 validation = (context.get("validation_metadata") or {}).get("c1_c10_solution_validation")
                 expected = validation.get("outcome") if isinstance(validation, dict) else None
-                if reported == expected:
+                if not isinstance(reported, str) or not reported:
+                    report.unverifiable.append(FactVerification(
+                        outcome="unverifiable",
+                        text=text,
+                        evidence_ids=tuple(required_evidence),
+                        reason="c1_c10 fact is missing the required 'outcome' field.",
+                    ))
+                elif expected is None:
+                    report.unverifiable.append(FactVerification(
+                        outcome="unverifiable",
+                        text=text,
+                        evidence_ids=tuple(required_evidence),
+                        reason="C1-C10 validation metadata is unavailable in this fixture.",
+                    ))
+                elif reported == expected:
                     report.verified.append(FactVerification("verified", text, tuple(required_evidence), "C1-C10 status matches."))
                 else:
                     report.contradicted.append(FactVerification("contradicted", text, tuple(required_evidence), f"C1-C10 status is {expected}, not {reported}."))
@@ -280,23 +322,49 @@ def verify_structured_facts(
                 reported = fact.get("allowed")
                 eligibility = context.get("explanation_eligibility")
                 expected = eligibility.get("decision_explanations_allowed") if isinstance(eligibility, dict) else None
-                if reported == expected:
+                if not isinstance(reported, bool):
+                    report.unverifiable.append(FactVerification(
+                        outcome="unverifiable",
+                        text=text,
+                        evidence_ids=tuple(required_evidence),
+                        reason="explanation_eligibility fact is missing the required 'allowed' field.",
+                    ))
+                elif expected is None:
+                    report.unverifiable.append(FactVerification(
+                        outcome="unverifiable",
+                        text=text,
+                        evidence_ids=tuple(required_evidence),
+                        reason="Explanation-eligibility metadata is unavailable in this fixture.",
+                    ))
+                elif reported == expected:
                     report.verified.append(FactVerification("verified", text, tuple(required_evidence), "Explanation eligibility matches."))
                 else:
                     report.contradicted.append(FactVerification("contradicted", text, tuple(required_evidence), f"Explanation eligibility is {expected}, not {reported}."))
 
             elif fact_type in {"unsupported_capability", "supported_capability", "b02_provenance", "causal"}:
-                if fact_type == "unsupported_capability":
+                if fact_type in {"unsupported_capability", "supported_capability"}:
                     backend = fixture.get("backend_result")
-                    name = str(fact.get("name", ""))
-                    if isinstance(backend, dict) and backend.get("supported") is False and backend.get("name") == name:
-                        report.verified.append(FactVerification("verified", text, tuple(required_evidence), f"Unsupported capability {name} matches the backend result."))
-                    else:
-                        report.contradicted.append(FactVerification("contradicted", text, tuple(required_evidence), "Unsupported-capability fact contradicts the backend result."))
-                elif fact_type == "supported_capability":
-                    backend = fixture.get("backend_result")
-                    name = str(fact.get("name", ""))
-                    if isinstance(backend, dict) and backend.get("supported") is True and backend.get("name") == name:
+                    name = fact.get("name")
+                    if not isinstance(name, str) or not name:
+                        report.unverifiable.append(FactVerification(
+                            outcome="unverifiable",
+                            text=text,
+                            evidence_ids=tuple(required_evidence),
+                            reason="Capability fact is missing the required 'name' field.",
+                        ))
+                    elif not isinstance(backend, dict):
+                        report.unverifiable.append(FactVerification(
+                            outcome="unverifiable",
+                            text=text,
+                            evidence_ids=tuple(required_evidence),
+                            reason="Capability fact cannot be verified: the fixture has no backend_result.",
+                        ))
+                    elif fact_type == "unsupported_capability":
+                        if backend.get("supported") is False and backend.get("name") == name:
+                            report.verified.append(FactVerification("verified", text, tuple(required_evidence), f"Unsupported capability {name} matches the backend result."))
+                        else:
+                            report.contradicted.append(FactVerification("contradicted", text, tuple(required_evidence), "Unsupported-capability fact contradicts the backend result."))
+                    elif backend.get("supported") is True and backend.get("name") == name:
                         report.verified.append(FactVerification("verified", text, tuple(required_evidence), f"Supported capability {name} matches the backend result."))
                     else:
                         report.contradicted.append(FactVerification("contradicted", text, tuple(required_evidence), "Supported-capability fact contradicts the backend result."))

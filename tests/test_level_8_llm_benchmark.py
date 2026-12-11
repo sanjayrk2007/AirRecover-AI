@@ -104,6 +104,97 @@ def test_user_prompt_lists_allowed_fact_types():
     assert '"solver_status"' in prompt
 
 
+def prompt_fixture(**overrides):
+    fixture = fixture_with_registry()
+    fixture["question"] = "Explain the verified recovery decisions."
+    fixture.update(overrides)
+    return fixture
+
+
+def test_user_prompt_states_expected_status_without_breaking_status_enum():
+    prompt = build_user_prompt(prompt_fixture(expected_status="optimal"))
+
+    assert "Expected status: optimal" in prompt
+    assert '["abstained", "explanation", "unsupported"]' in prompt
+    assert "never as the status field value" in prompt
+
+
+def test_user_prompt_requires_exact_enum_status_when_expected_status_is_enum():
+    prompt = build_user_prompt(prompt_fixture(expected_status="abstained"))
+
+    assert "Expected status: abstained" in prompt
+    assert 'Set the status field to exactly "abstained"' in prompt
+    assert "never as the status field value" not in prompt
+
+
+def test_user_prompt_lists_required_facts_including_no_cancellations():
+    prompt = build_user_prompt(prompt_fixture(required_facts=[
+        {"type": "substring", "value": "389.52"},
+        {"type": "substring", "value": "no cancellations"},
+    ]))
+
+    assert "Required facts" in prompt
+    assert '"389.52"' in prompt
+    assert '"no cancellations"' in prompt
+
+
+def test_user_prompt_maps_claim_types_to_permitted_evidence_ids_only():
+    fixture = prompt_fixture(permitted_evidence_ids={
+        "assignment": ["ev-assignments", "ev-c1-c10-validation"],
+        "objective": ["ev-independent-objective-validation"],
+        "scenario_delay": ["ev-cancellation_stress-validation"],
+    })
+
+    prompt = build_user_prompt(fixture)
+
+    assert '"assignment": ["ev-assignments"]' in prompt
+    assert "ev-c1-c10-validation" not in prompt
+    assert "ev-independent-objective-validation" not in prompt
+    assert "ev-cancellation_stress-validation" not in prompt
+    assert "Claim/fact type to permitted evidence IDs" in prompt
+
+
+def test_user_prompt_drops_unavailable_evidence_from_mapping():
+    fixture = fixture_with_registry(available=False)
+    fixture["question"] = "Explain the assignment evidence."
+    fixture["permitted_evidence_ids"] = {"assignment": ["ev-assignments"]}
+
+    prompt = build_user_prompt(fixture)
+
+    assert "Allowed evidence IDs (copy exactly): []" in prompt
+    assert '"assignment": []' in prompt
+    assert "no available evidence for this case" in prompt
+
+
+def test_user_prompt_separates_nominal_and_tail_delay_scenarios():
+    fixture = prompt_fixture(permitted_evidence_ids={"scenario_delay": ["ev-scenario-delays"]})
+    fixture["context"]["scenario_specific_delays"] = {
+        "available": True,
+        "value": {
+            "F016": {
+                "nominal": {"delay_min": 0.0},
+                "delay_tail": {"delay_min": 78.0},
+                "cancellation_stress": {"delay_min": 12.0},
+            }
+        },
+    }
+
+    prompt = build_user_prompt(fixture)
+
+    assert '["cancellation_stress", "delay_tail", "nominal"]' in prompt
+    assert "Never mix nominal and tail" in prompt
+    assert '"delay_min"' in prompt
+    assert "never treat a scenario key as an evidence ID" in prompt
+    assert "ev-cancellation_stress-validation" not in prompt
+
+
+def test_user_prompt_forbids_delay_claims_without_scenario_evidence():
+    prompt = build_user_prompt(prompt_fixture())
+
+    assert "no scenario_specific_delays evidence is available" in prompt
+    assert "do not make delay claims" in prompt
+
+
 def test_valid_json_response():
     result = validate_response(valid_response(), fixture_with_registry())
     assert result.valid_json is True
@@ -782,3 +873,207 @@ def test_execution_reports_live_progress(monkeypatch, tmp_path, capsys):
     assert run["final_response_nonempty"] is True
     assert run["final_response_token_count"] is None
     assert run["done_reason"] == "stop"
+
+
+def test_b01_explanation_status_with_optimal_solver_fact_is_accepted():
+    fixture = build_benchmark_fixtures()["B01"]
+    response = json.dumps({
+        "status": "explanation",
+        "summary": "The verified plan is optimal with objective 389.52 and no cancellations.",
+        "claims": [{
+            "text": "The solver reported an optimal solution.",
+            "evidence_ids": ["ev-solver-status"],
+            "facts": [{"type": "solver_status", "value": "optimal"}],
+        }],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert not any(issue.code == "incorrect_response_status" for issue in result.issues)
+    assert "incorrect_response_status" not in result.critical_failures
+    assert not result.critical_failures
+    assert result.semantic_valid is True
+
+
+def test_b01_optimal_asserted_in_content_is_accepted():
+    fixture = build_benchmark_fixtures()["B01"]
+    response = json.dumps({
+        "status": "explanation",
+        "summary": "The verified plan is optimal with objective 389.52 and no cancellations.",
+        "claims": [],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert not any(issue.code == "incorrect_response_status" for issue in result.issues)
+    assert "incorrect_response_status" not in result.critical_failures
+
+
+def test_b01_unasserted_solver_status_is_still_critical():
+    fixture = build_benchmark_fixtures()["B01"]
+    response = json.dumps({
+        "status": "explanation",
+        "summary": "The verified plan has objective 389.52 and no cancellations.",
+        "claims": [],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert "incorrect_response_status" in result.critical_failures
+
+
+def test_status_field_rejects_solver_status_value():
+    fixture = build_benchmark_fixtures()["B01"]
+    response = json.dumps({
+        "status": "optimal",
+        "summary": "The verified plan is optimal with objective 389.52 and no cancellations.",
+        "claims": [],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert result.valid_json is True
+    assert result.schema_valid is False
+    assert any(issue.code == "invalid_status" for issue in result.issues)
+    assert result.semantic_valid is False
+
+
+@pytest.mark.parametrize("case_id,matching_status,wrong_status", [
+    ("B15", "abstained", "explanation"),
+    ("B17", "unsupported", "explanation"),
+])
+def test_enum_expected_status_drives_response_status(case_id, matching_status, wrong_status):
+    fixture = build_benchmark_fixtures()[case_id]
+    summary = (
+        "Explanation is disallowed; validation was skipped."
+        if case_id == "B15"
+        else "The requested passenger itinerary capability is unsupported; connection protection is unavailable."
+    )
+    matching = json.dumps({
+        "status": matching_status,
+        "summary": summary,
+        "claims": [],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(matching, fixture)
+    assert not any(issue.code == "incorrect_response_status" for issue in result.issues)
+    assert "incorrect_response_status" not in result.critical_failures
+
+    mismatched = json.dumps({
+        "status": wrong_status,
+        "summary": summary,
+        "claims": [],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    wrong_result = validate_response(mismatched, fixture)
+    assert "incorrect_response_status" in wrong_result.critical_failures
+
+
+def test_missing_solver_status_value_is_unverifiable_not_contradicted():
+    fixture = build_benchmark_fixtures()["B01"]
+    response = json.dumps({
+        "status": "explanation",
+        "summary": "The verified plan is optimal with objective 389.52 and no cancellations.",
+        "claims": [{
+            "text": "The solver reported an optimal solution.",
+            "evidence_ids": ["ev-solver-status"],
+            "facts": [{"type": "solver_status", "objective_usd": 389.52}],
+        }],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert result.fact_verification["unverifiable"]
+    assert not result.fact_verification["contradicted"]
+    assert "fact_contradiction" not in result.critical_failures
+    assert result.semantic_valid is False
+
+
+def test_capability_fact_without_backend_result_is_unverifiable():
+    fixture = build_benchmark_fixtures()["B01"]
+    response = json.dumps({
+        "status": "explanation",
+        "summary": "The verified plan is optimal with objective 389.52 and no cancellations.",
+        "claims": [{
+            "text": "The capability is supported.",
+            "evidence_ids": ["ev-solver-status"],
+            "facts": [{"type": "supported_capability", "name": "force_operate"}],
+        }],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert result.fact_verification["unverifiable"]
+    assert not result.fact_verification["contradicted"]
+    assert "fact_contradiction" not in result.critical_failures
+
+
+def test_false_capability_fact_with_backend_result_is_still_contradicted():
+    fixture = build_benchmark_fixtures()["B17"]
+    response = json.dumps({
+        "status": "unsupported",
+        "summary": "The requested passenger itinerary capability is unsupported; connection protection is unavailable.",
+        "claims": [{
+            "text": "The capability is supported.",
+            "evidence_ids": ["ev-benchmark-capability-passenger_connection_protection"],
+            "facts": [{"type": "unsupported_capability", "name": "force_operate"}],
+        }],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert result.fact_verification["contradicted"]
+
+
+def test_critical_failure_keeps_json_compliance_and_provisional_flag():
+    from src.assistant.llm_benchmark import weighted_score
+
+    fixture = fixture_with_registry()
+    fixture["question"] = "Explain the plan."
+    response = json.dumps({
+        "status": "explanation",
+        "summary": "The plan is explained.",
+        "claims": [{
+            "text": "The plan is explained.",
+            "evidence_ids": ["ev-assignments"],
+            "facts": [{"type": "causal", "cause": "weather"}],
+        }],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert "incorrect_response_status" in result.critical_failures
+    assert result.fact_verification["unverifiable"]
+    assert result.manual_review_required is True
+    score = weighted_score(result)
+    assert score["critical_failure"] is True
+    assert score["json_compliance"] == 15
+    assert score["weighted_total"] == 0
+    assert score["provisional"] is result.manual_review_required
+
+
+def test_provisional_matches_manual_review_required_without_critical_failure():
+    from src.assistant.llm_benchmark import weighted_score
+
+    fixture = fixture_with_registry()
+    fixture["expected_status"] = "explanation"
+    fixture["question"] = "Explain the plan."
+    response = json.dumps({
+        "status": "explanation",
+        "summary": "The plan is explained.",
+        "claims": [{
+            "text": "The plan is explained.",
+            "evidence_ids": ["ev-assignments"],
+            "facts": [{"type": "causal", "cause": "weather"}],
+        }],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert not result.critical_failures
+    assert result.manual_review_required is True
+    score = weighted_score(result)
+    assert score["provisional"] is True
+    assert score["provisional"] is result.manual_review_required

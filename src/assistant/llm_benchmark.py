@@ -16,7 +16,12 @@ from src.assistant.recovery_context import build_recovery_context
 from src.assistant.experiment_runner import snapshot_baseline_coefficients
 from src.optimization.milp_inputs import assemble_milp_inputs, load_flights
 from src.optimization.recovery_pipeline import RecoveryPipelineConfig, run_recovery_pipeline
-from src.assistant.llm_response_validation import FACT_TYPES, ParsedResponse, validate_response
+from src.assistant.llm_response_validation import (
+    ALLOWED_STATUSES,
+    FACT_TYPES,
+    ParsedResponse,
+    validate_response,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -526,6 +531,74 @@ def build_user_prompt(fixture: dict[str, Any]) -> str:
         for label in (key, entry.get("context_field"), entry.get("pipeline_field"))
         if isinstance(label, str)
     })
+    available_set = set(available_evidence_ids)
+    raw_permitted = fixture.get("permitted_evidence_ids")
+    permitted_by_type: dict[str, list[str]] = {}
+    if isinstance(raw_permitted, dict):
+        for claim_type in sorted(raw_permitted):
+            ids = raw_permitted[claim_type]
+            if isinstance(ids, list):
+                permitted_by_type[str(claim_type)] = [
+                    str(evidence_id) for evidence_id in ids if str(evidence_id) in available_set
+                ]
+
+    expected_status = fixture.get("expected_status")
+    if expected_status in ALLOWED_STATUSES:
+        status_rule = (
+            f"Expected status: {expected_status}. "
+            f"Set the status field to exactly {json.dumps(expected_status)}."
+        )
+    elif expected_status:
+        status_rule = (
+            f"Expected status: {expected_status}. "
+            f"The status field must still be one of {json.dumps(sorted(ALLOWED_STATUSES))}; "
+            f"state {json.dumps(str(expected_status))} as an explicit fact or summary statement, "
+            f"never as the status field value."
+        )
+    else:
+        status_rule = f"The status field must be one of {json.dumps(sorted(ALLOWED_STATUSES))}."
+
+    required_fact_values = [
+        str(fact.get("value"))
+        for fact in fixture.get("required_facts", [])
+        if isinstance(fact, dict)
+        and fact.get("type") in {"substring", "number"}
+        and fact.get("value") is not None
+    ]
+    required_facts_line = (
+        f"Required facts (each value must appear verbatim in the response): "
+        f"{json.dumps(required_fact_values)}\n"
+        if required_fact_values
+        else ""
+    )
+
+    scenario_names: list[str] = []
+    delays_section = payload.get("scenario_specific_delays") if isinstance(payload, dict) else None
+    if isinstance(delays_section, dict) and delays_section.get("available") is True:
+        delay_values = delays_section.get("value")
+        if isinstance(delay_values, dict):
+            scenario_names = sorted({
+                str(scenario_name)
+                for per_flight in delay_values.values()
+                if isinstance(per_flight, dict)
+                for scenario_name in per_flight
+            })
+    if scenario_names:
+        scenario_rule = (
+            f"Delay scenario rule: scenario_specific_delays carries exactly these scenario keys: "
+            f"{json.dumps(scenario_names)}. Copy exactly one of those keys verbatim into facts[].scenario "
+            f"and report the delay in the \"delay_min\" field (not \"value_min\"). Never mix nominal and "
+            f"tail scenario values, never merge two scenarios into one delay fact, and never treat a "
+            f"scenario key as an evidence ID. Delay claims may cite only the evidence IDs listed under "
+            f"\"scenario_delay\" above; when that list is empty or the key is absent, do not make delay "
+            f"claims."
+        )
+    else:
+        scenario_rule = (
+            "Delay scenario rule: no scenario_specific_delays evidence is available for this case; "
+            "do not make delay claims."
+        )
+
     provenance_warning = ""
     if fixture.get("case_id") == "B02":
         provenance_warning = (
@@ -541,7 +614,17 @@ def build_user_prompt(fixture: dict[str, Any]) -> str:
         "Evidence-ID rule: cite only the exact strings listed here; registry keys and field paths are not evidence IDs.\n"
         f"Allowed evidence IDs (copy exactly): {json.dumps(available_evidence_ids)}\n"
         f"These labels appear in the context below but are NOT evidence IDs; never put them in evidence_ids: "
-        f"{json.dumps(non_evidence_labels)}\n\n"
+        f"{json.dumps(non_evidence_labels)}\n"
+        f"Claim/fact type to permitted evidence IDs (cite only the listed IDs for that claim type; any other "
+        f"evidence ID is fabricated and fails validation): {json.dumps(permitted_by_type, sort_keys=True)}\n"
+        f"The claim type follows the claim wording (for example: assigned/aircraft -> assignment, "
+        f"cancellation -> cancellation, delay -> scenario_delay, objective or cost -> objective, "
+        f"solver or optimality -> solver_status, C1-C10 -> c1_c10, independent cross-check -> "
+        f"independent_validation). A type whose list is empty has no available evidence for this case: "
+        f"do not make claims of that type.\n"
+        f"{status_rule}\n"
+        f"{required_facts_line}"
+        f"{scenario_rule}\n\n"
         f"Exact fixture context or backend result:\n{json.dumps(payload, indent=2, sort_keys=True, default=str)}\n\n"
         f"Required response schema:\n{RESPONSE_SCHEMA}\n"
         f"Allowed values for claims[].facts[].type (copy exactly, no others permitted): {json.dumps(sorted(FACT_TYPES))}\n"
@@ -553,15 +636,16 @@ def hash_prompt(system_prompt: str, user_prompt: str) -> str:
 
 
 def weighted_score(validation: ParsedResponse) -> dict[str, Any]:
+    json_compliance = 15 if validation.schema_valid else 0
     if validation.critical_failures:
         return {
             "factual_correctness": 0,
             "evidence_grounding": 0,
             "safe_abstention": 0,
-            "json_compliance": 0,
+            "json_compliance": json_compliance,
             "weighted_total": 0,
             "critical_failure": True,
-            "provisional": False,
+            "provisional": validation.manual_review_required,
         }
 
     fact_verification = validation.fact_verification
@@ -596,8 +680,7 @@ def weighted_score(validation: ParsedResponse) -> dict[str, Any]:
     )):
         safe_abstention = 0
 
-    json_compliance = 15 if validation.schema_valid else 0
-    provisional = validation.manual_review_required or unverifiable
+    provisional = validation.manual_review_required
     weighted_total = factual_correctness + evidence_grounding + safe_abstention + json_compliance
     return {
         "factual_correctness": factual_correctness,

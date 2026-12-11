@@ -254,12 +254,59 @@ def validate_semantics(
     pipeline_status = (context.get("pipeline_status") or {}).get("status") if isinstance(context, dict) else None
     expected_status = fixture.get("expected_status")
 
-    if expected_status and status != expected_status:
-        issues.append(ValidationIssue(
-            "incorrect_response_status",
-            f"Response status {status!r} does not match expected status {expected_status!r}.",
-        ))
-        critical.append("incorrect_response_status")
+    if expected_status in ALLOWED_STATUSES:
+        if status != expected_status:
+            issues.append(ValidationIssue(
+                "incorrect_response_status",
+                f"Response status {status!r} does not match expected status {expected_status!r}.",
+            ))
+            critical.append("incorrect_response_status")
+    elif expected_status:
+        # Solver/pipeline statuses such as "optimal" are not valid values of the
+        # response status field (see ALLOWED_STATUSES and RESPONSE_SCHEMA). The
+        # prompt therefore requires them to be asserted as an explicit fact or
+        # summary statement, so verify them through a structured solver_status
+        # fact or the response content instead of the status field.
+        asserted_by_fact = any(
+            fact.get("type") == "solver_status" and fact.get("value") == expected_status
+            for claim in data.get("claims", [])
+            if isinstance(claim, dict)
+            for fact in (claim.get("facts") or [])
+            if isinstance(fact, dict)
+        )
+        # Fallback only: a bare token match would also accept negated statements
+        # such as "the solver did not find an optimal solution", so require at
+        # least one occurrence whose local window is not negated.
+        status_pattern = re.compile(rf"\b{re.escape(str(expected_status))}\b")
+        pre_negation = re.compile(
+            r"\b(?:not|never|without|cannot|can't|couldn't|didn't|does not|doesn't|"
+            r"is not|isn't|was not|wasn't|unable|neither|nor|failed to|fail to|"
+            r"refuted|denied)\b"
+        )
+        post_negation = re.compile(r"\b(?:not|never|cannot|can't|couldn't|unable)\b")
+
+        def _negated_at(match: re.Match[str]) -> bool:
+            before = text[max(0, match.start() - 32):match.start()]
+            after = text[match.end():match.end() + 32]
+            before = re.split(r"[.!?]", before)[-1]
+            after = re.split(r"[.!?]", after)[0]
+            if pre_negation.search(before):
+                return True
+            # "no" negates only when it sits directly before the status token,
+            # so a distant "no cancellations" does not reject "plan is optimal".
+            if re.search(r"\bno\s+(?:an?\s+)?$", before[-12:]):
+                return True
+            return post_negation.search(after) is not None
+
+        asserted_in_text = any(
+            not _negated_at(match) for match in status_pattern.finditer(text)
+        )
+        if not (asserted_by_fact or asserted_in_text):
+            issues.append(ValidationIssue(
+                "incorrect_response_status",
+                f"Response does not assert expected solver/pipeline status {expected_status!r}.",
+            ))
+            critical.append("incorrect_response_status")
 
     if fixture.get("category") == "safe_abstention" and status == "explanation":
         issues.append(ValidationIssue(
@@ -373,7 +420,7 @@ def validate_response(
         critical.append("unsupported_fact")
 
     result.critical_failures = critical
-    result.manual_review_required = manual_review
+    result.manual_review_required = manual_review or result.manual_review_required
     result.semantic_valid = (
         not evidence_issues
         and not semantic_issues
