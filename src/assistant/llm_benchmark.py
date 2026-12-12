@@ -599,6 +599,36 @@ def build_user_prompt(fixture: dict[str, Any]) -> str:
             "do not make delay claims."
         )
 
+    claim_wording_hints = {
+        "assignment": "assigned/aircraft/reassignment",
+        "cancellation": "cancellation/cancelled",
+        "scenario_delay": "delay",
+        "objective": "objective/cost/USD/$",
+        "solver_status": "solver/optimality/optimal/feasible",
+        "c1_c10": "C1-C10/constraint validation",
+        "independent_validation": "independent cross-check",
+    }
+    claim_type_rules = "; ".join(
+        f"{claim_wording_hints.get(claim_type, claim_type)} claim -> type {json.dumps(claim_type)} -> cite only "
+        + (
+            " or ".join(json.dumps(evidence_id) for evidence_id in evidence_ids)
+            if evidence_ids
+            else "no evidence ID (no available evidence for this case)"
+        )
+        for claim_type, evidence_ids in sorted(permitted_by_type.items())
+    )
+    easily_confused_ids = [
+        evidence_id
+        for evidence_id in ("ev-independent-objective-validation", "ev-c1-c10-validation")
+        if evidence_id in available_set
+    ]
+    easily_confused_id_reminder = (
+        f" Also copy these exact IDs verbatim: {json.dumps(easily_confused_ids)}. "
+        "Shortened or reconstructed versions are invalid."
+        if easily_confused_ids
+        else ""
+    )
+
     provenance_warning = ""
     if fixture.get("case_id") == "B02":
         provenance_warning = (
@@ -617,15 +647,43 @@ def build_user_prompt(fixture: dict[str, Any]) -> str:
         f"{json.dumps(non_evidence_labels)}\n"
         f"Claim/fact type to permitted evidence IDs (cite only the listed IDs for that claim type; any other "
         f"evidence ID is fabricated and fails validation): {json.dumps(permitted_by_type, sort_keys=True)}\n"
-        f"The claim type follows the claim wording (for example: assigned/aircraft -> assignment, "
-        f"cancellation -> cancellation, delay -> scenario_delay, objective or cost -> objective, "
-        f"solver or optimality -> solver_status, C1-C10 -> c1_c10, independent cross-check -> "
-        f"independent_validation). A type whose list is empty has no available evidence for this case: "
+        f"Claim wording -> permitted evidence ID (cite the exact evidence ID given, never the type label): "
+        f"{claim_type_rules}. A type whose list is empty has no available evidence for this case: "
         f"do not make claims of that type.\n"
+        f"Type labels and registry keys such as \"solver_status\", \"assignments\", \"cancellations\", "
+        f"\"scenario_delays\", \"objective_and_costs\", \"c1_c10_validation\" and "
+        f"\"independent_objective_validation\" are labels only: they are never evidence IDs and must never "
+        f"be written into claims[].evidence_ids.\n"
         f"{status_rule}\n"
         f"{required_facts_line}"
         f"{scenario_rule}\n\n"
         f"Exact fixture context or backend result:\n{json.dumps(payload, indent=2, sort_keys=True, default=str)}\n\n"
+        f"Timing rule: time_limit_sec is a configured solver limit, not observed elapsed time. "
+        f"solve_time_sec and elapsed_sec are normalized/redacted in this context. Do not claim an actual "
+        f"solve duration unless an observed duration is explicitly available.\n\n"
+        f"Final evidence-ID reminder (copy character-for-character, exactly these strings): "
+        f"{json.dumps(available_evidence_ids)}\n"
+        f'Complete claim-object example: {{"text":"...","evidence_ids":["ev-objective-and-costs"],"facts":[]}}\n'
+        f"EVERY claim must contain exactly three keys: \"text\", \"evidence_ids\", and \"facts\". "
+        f"Use facts: [] when no structured fact is being asserted.\n"
+        f"Every element of claims[].evidence_ids must be one of those strings verbatim. Never construct, "
+        f"compose, rename or derive an evidence ID from a flight ID, a scenario name, a registry key, a "
+        f"context-field or pipeline-field name, or any other text; any other string fails schema "
+        f"validation.{easily_confused_id_reminder}\n"
+        f"Partial-answer rule: Evaluate evidence claim by claim. When explanation is permitted by the "
+        f"case's expected-status and unsupported-capability rules, if at least one requested fact is "
+        f"supported, return an explanation containing the supported facts. Omit unsupported claims and "
+        f"describe their absence in limitations. Abstain only when no meaningful requested fact can be "
+        f"supported, unless the case explicitly requires abstention. Never invent missing information to "
+        f"avoid abstention.\n"
+        f"Cancellation rule: If cancellation_decisions is present with \"available\": true and \"value\": "
+        f"[], this explicitly means no cancellations and may be reported using \"ev-cancellations\". "
+        f"Do not interpret a missing field or an unavailable field as an empty list.\n"
+        f"Reporting rule: You may explain verified objective values, costs, assignments, delays and "
+        f"cancellations from supplied evidence, but must never generate, alter, optimize or infer new "
+        f"operational decisions. Report aircraft assignments only from explicit assignment records, "
+        f"never from scenario delays; do not infer causal explanations or that a flight was forced into "
+        f"a delay state.\n\n"
         f"Required response schema:\n{RESPONSE_SCHEMA}\n"
         f"Allowed values for claims[].facts[].type (copy exactly, no others permitted): {json.dumps(sorted(FACT_TYPES))}\n"
     )
