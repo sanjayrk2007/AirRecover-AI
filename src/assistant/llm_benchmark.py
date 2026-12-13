@@ -615,7 +615,6 @@ def assemble_selected_response(
     used_ids: set[str] = set()
     public_claims: list[dict[str, Any]] = []
     generated_explanations: list[str] = []
-    generated_claims: list[dict[str, Any]] = []
     backend_fact_origins: list[dict[str, Any]] = []
     backend_fact_texts: list[str] = []
     for index, claim in enumerate(data["claims"]):
@@ -630,7 +629,6 @@ def assemble_selected_response(
             if re.search(r"\bev-[A-Za-z0-9][A-Za-z0-9._-]*\b", text, flags=re.IGNORECASE):
                 raise FactSelectionError("Generated explanations must not contain evidence IDs.")
             generated_explanations.append(text)
-            generated_claims.append({"text": text, "evidence_ids": [], "facts": []})
         if not fact_ids and not explanation.strip():
             raise FactSelectionError(f"claims[{index}] must explain or select at least one fact.")
         for fact_id in fact_ids:
@@ -708,7 +706,7 @@ def assemble_selected_response(
     public_data = {
         "status": response_status,
         "summary": " ".join(summary_parts),
-        "claims": [*public_claims, *generated_claims],
+        "claims": public_claims,
         "limitations": list(data["limitations"]),
         "unsupported_requests": list(data["unsupported_requests"]),
     }
