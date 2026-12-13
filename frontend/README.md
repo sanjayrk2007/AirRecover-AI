@@ -36,7 +36,14 @@ explicit empty/error state rather than a placeholder number.
   built client-side from recovery runs executed during the current browser
   session (clearly labeled), not from persisted history. A
   `GET /api/analytics/history` (or similar) endpoint would let this show
-  real historical trends instead.
+  real historical trends instead. Adding it would require persisting
+  recovery runs beyond the current in-process `_RECENT_RUNS` cache (which
+  is cleared on every server restart and keyed only by scenario preset, so
+  it cannot hold a time-ordered run history) -- e.g. a run log file or
+  database and a storage-format decision, which is a separate concern from
+  the backend/frontend integration fix this covers. Analytics therefore
+  remains intentionally session-scoped for now; this is a documented
+  limitation, not an oversight.
 - **`/api/assistant/explain` does not accept a question.** The endpoint
   (and `explain_recovery_result`) always explains the full latest recovery
   result; it has no parameter for targeted natural-language Q&A yet, even

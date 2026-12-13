@@ -19,11 +19,32 @@ import pandas as pd
 from src.assistant.ollama_adapter import OllamaConfig
 from src.assistant.recovery_context import build_recovery_context
 from src.assistant.recovery_explanation import explain_recovery_result
-from src.optimization.generate_synthetic_network import generate_scaled_network
+from src.optimization.milp_inputs import load_aircraft, load_flights
 from src.optimization.recovery_pipeline import (
     RecoveryPipelineConfig,
     run_recovery_pipeline,
 )
+
+# `run_recovery_pipeline` -> `assemble_milp_inputs` always loads the frozen,
+# approved Milestone 1 operational network via `load_flights()` /
+# `load_aircraft()` (data/synthetic/operations/{flights,aircraft}.csv --
+# 4 aircraft, 16 flights, IDs F001-F016). That network is NOT configurable
+# by callers (see RecoveryPipelineConfig docstring) -- the pipeline ignores
+# whatever flights a caller's ML predictions were derived from and always
+# validates/solves against this exact frozen network.
+#
+# The API layer must therefore build `/api/network` and the ML prediction
+# inputs from this SAME frozen network, not from
+# `generate_scaled_network(...)` (a larger, differently-seeded, differently
+# -IDed network used only by the standalone Task 8 scalability scripts).
+# Using `generate_scaled_network(24, 6)` here produced flight IDs
+# (F0001-F0024, 24 flights) that never matched the frozen network's flight
+# IDs (F001-F016, 16 flights) that `assemble_milp_inputs` actually validates
+# against, which is the root cause of the `input_error` at
+# `milp_input_assembly`: a 1:1 ML-prediction coverage mismatch
+# (`scenario_framework.validate_ml_predictions`), not a cosmetic ID-format
+# difference and not something a mere rename could fix, since the two
+# networks also differ in flight count, routes, and aircraft.
 
 # Standard US hub airport coordinates for geospatial network visualization
 AIRPORT_COORDS: dict[str, dict[str, Any]] = {
@@ -109,8 +130,11 @@ def _json_safe(obj: Any) -> Any:
 
 
 def _build_network_payload() -> dict[str, Any]:
-    """Load the Milestone 1 synthetic network and enrich airports with coordinates."""
-    aircraft_df, flights_df = generate_scaled_network(24, 6)
+    """Load the frozen, approved Milestone 1 synthetic network (the exact
+    network `run_recovery_pipeline` solves against) and enrich airports with
+    coordinates for the frontend map."""
+    flights_df = load_flights()
+    aircraft_df = load_aircraft()
     airports_used = sorted(
         set(flights_df["origin"].astype(str)).union(set(flights_df["destination"].astype(str)))
     )
@@ -141,9 +165,15 @@ def _build_network_payload() -> dict[str, Any]:
 
 
 def _build_predictions_for_preset(preset_id: str) -> pd.DataFrame:
-    """Construct per-flight ML prediction inputs for the selected scenario preset."""
+    """Construct per-flight ML prediction inputs for the selected scenario preset.
+
+    Must cover the SAME frozen Milestone 1 network (flight_id-for-flight_id)
+    that `run_recovery_pipeline` -> `assemble_milp_inputs` loads internally
+    via `load_flights()`, or `scenario_framework.validate_ml_predictions`
+    rejects the run with an ML-prediction coverage mismatch.
+    """
     preset = SCENARIO_PRESETS.get(preset_id, SCENARIO_PRESETS["baseline"])
-    _, flights_df = generate_scaled_network(24, 6)
+    flights_df = load_flights()
     rng = np.random.default_rng(42)
     base_delay = rng.uniform(0.08, 0.38, size=len(flights_df))
     base_cancel = rng.uniform(0.01, 0.08, size=len(flights_df))

@@ -248,3 +248,8 @@ reports/level_3/cancellation_history/cancellation_q1_with_history.csv
 reports/level_3/cancellation_history/cancellation_q2_with_history.csv
 reports/level_3/cancellation_history/cancellation_q3_with_history.csv
 *.patch
+
+# Node.js dependencies and generated files
+node_modules/
+frontend.bak/
+dist/
