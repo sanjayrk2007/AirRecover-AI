@@ -1,0 +1,296 @@
+"""Lightweight HTTP API server for AirRecover-AI.
+
+Exposes the existing ML, MILP recovery pipeline, and LLM explanation services
+over JSON HTTP endpoints without modifying production ML/MILP behavior.
+"""
+from __future__ import annotations
+
+import json
+import os
+import traceback
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import urlparse
+
+import numpy as np
+import pandas as pd
+
+from src.assistant.ollama_adapter import OllamaConfig
+from src.assistant.recovery_context import build_recovery_context
+from src.assistant.recovery_explanation import explain_recovery_result
+from src.optimization.generate_synthetic_network import generate_scaled_network
+from src.optimization.recovery_pipeline import (
+    RecoveryPipelineConfig,
+    run_recovery_pipeline,
+)
+
+# Standard US hub airport coordinates for geospatial network visualization
+AIRPORT_COORDS: dict[str, dict[str, Any]] = {
+    "ATL": {"name": "Hartsfield-Jackson Atlanta", "lat": 33.6407, "lon": -84.4277},
+    "ORD": {"name": "Chicago O'Hare", "lat": 41.9742, "lon": -87.9073},
+    "DFW": {"name": "Dallas/Fort Worth", "lat": 32.8998, "lon": -97.0403},
+    "DEN": {"name": "Denver International", "lat": 39.8561, "lon": -104.6737},
+    "LAX": {"name": "Los Angeles International", "lat": 33.9416, "lon": -118.4085},
+    "JFK": {"name": "John F. Kennedy", "lat": 40.6413, "lon": -73.7781},
+    "SFO": {"name": "San Francisco International", "lat": 37.6213, "lon": -122.3790},
+    "SEA": {"name": "Seattle-Tacoma", "lat": 47.4502, "lon": -122.3088},
+    "MIA": {"name": "Miami International", "lat": 25.7959, "lon": -80.2870},
+    "BOS": {"name": "Boston Logan", "lat": 42.3656, "lon": -71.0096},
+    "CLT": {"name": "Charlotte Douglas", "lat": 35.2144, "lon": -80.9473},
+    "LAS": {"name": "Harry Reid Las Vegas", "lat": 36.0840, "lon": -115.1537},
+    "PHX": {"name": "Phoenix Sky Harbor", "lat": 33.4373, "lon": -112.0078},
+    "IAH": {"name": "George Bush Intercontinental", "lat": 29.9902, "lon": -95.3368},
+    "MSP": {"name": "Minneapolis-Saint Paul", "lat": 44.8848, "lon": -93.2223},
+    "DTW": {"name": "Detroit Metropolitan", "lat": 42.2162, "lon": -83.3554},
+    "EWR": {"name": "Newark Liberty", "lat": 40.6895, "lon": -74.1745},
+    "MCO": {"name": "Orlando International", "lat": 28.4312, "lon": -81.3081},
+}
+
+SCENARIO_PRESETS: dict[str, dict[str, Any]] = {
+    "baseline": {
+        "id": "baseline",
+        "label": "Baseline Operations",
+        "description": "Nominal ML disruption probabilities on the Milestone 1 network.",
+        "delay_scale": 1.0,
+        "cancel_scale": 1.0,
+        "budget": None,
+    },
+    "high_delay": {
+        "id": "high_delay",
+        "label": "Severe Hub Congestion",
+        "description": "Elevated departure delay probabilities across major hubs.",
+        "delay_scale": 1.85,
+        "cancel_scale": 1.2,
+        "budget": None,
+    },
+    "cancellation_stress": {
+        "id": "cancellation_stress",
+        "label": "Cancellation Stress",
+        "description": "High cancellation risk testing aircraft reassignment and tail swaps.",
+        "delay_scale": 1.4,
+        "cancel_scale": 2.5,
+        "budget": None,
+    },
+    "tight_budget": {
+        "id": "tight_budget",
+        "label": "Constrained Recovery Budget",
+        "description": "Recovery optimization under a strict operational cost cap.",
+        "delay_scale": 1.5,
+        "cancel_scale": 1.5,
+        "budget": 15000.0,
+    },
+}
+
+# In-memory cache of the most recent scenario runs for comparison
+_RECENT_RUNS: dict[str, dict[str, Any]] = {}
+
+
+def _json_safe(obj: Any) -> Any:
+    """Recursively convert numpy/pandas types into JSON-serializable Python types."""
+    if isinstance(obj, dict):
+        return {str(k): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        val = float(obj)
+        return None if (np.isnan(val) or np.isinf(val)) else val
+    if isinstance(obj, np.ndarray):
+        return [_json_safe(v) for v in obj.tolist()]
+    if isinstance(obj, pd.DataFrame):
+        return _json_safe(obj.to_dict(orient="records"))
+    if isinstance(obj, pd.Timestamp):
+        return obj.isoformat()
+    if pd.isna(obj) if not isinstance(obj, (str, bytes, bool)) else False:
+        return None
+    return obj
+
+
+def _build_network_payload() -> dict[str, Any]:
+    """Load the Milestone 1 synthetic network and enrich airports with coordinates."""
+    aircraft_df, flights_df = generate_scaled_network(24, 6)
+    airports_used = sorted(
+        set(flights_df["origin"].astype(str)).union(set(flights_df["destination"].astype(str)))
+    )
+    airports = []
+    for idx, code in enumerate(airports_used):
+        coords = AIRPORT_COORDS.get(
+            code,
+            {
+                "name": f"Airport {code}",
+                "lat": 35.0 + (idx % 5) * 2.5,
+                "lon": -110.0 + (idx // 5) * 8.0,
+            },
+        )
+        airports.append({"code": code, **coords})
+
+    flights = _json_safe(flights_df.to_dict(orient="records"))
+    aircraft = _json_safe(aircraft_df.to_dict(orient="records"))
+    return {
+        "airports": airports,
+        "flights": flights,
+        "aircraft": aircraft,
+        "summary": {
+            "total_flights": len(flights),
+            "total_aircraft": len(aircraft),
+            "total_airports": len(airports),
+        },
+    }
+
+
+def _build_predictions_for_preset(preset_id: str) -> pd.DataFrame:
+    """Construct per-flight ML prediction inputs for the selected scenario preset."""
+    preset = SCENARIO_PRESETS.get(preset_id, SCENARIO_PRESETS["baseline"])
+    _, flights_df = generate_scaled_network(24, 6)
+    rng = np.random.default_rng(42)
+    base_delay = rng.uniform(0.08, 0.38, size=len(flights_df))
+    base_cancel = rng.uniform(0.01, 0.08, size=len(flights_df))
+
+    delay_prob = np.clip(base_delay * preset["delay_scale"], 0.01, 0.95)
+    cancel_prob = np.clip(base_cancel * preset["cancel_scale"], 0.005, 0.65)
+    # Ensure delay + cancel <= 0.98
+    total = delay_prob + cancel_prob
+    over = total > 0.98
+    if np.any(over):
+        delay_prob[over] = delay_prob[over] * (0.98 / total[over])
+        cancel_prob[over] = cancel_prob[over] * (0.98 / total[over])
+
+    return pd.DataFrame(
+        {
+            "flight_id": flights_df["flight_id"].astype(str),
+            "delay_probability": np.round(delay_prob, 4),
+            "cancellation_probability": np.round(cancel_prob, 4),
+        }
+    )
+
+
+class AirRecoverHandler(BaseHTTPRequestHandler):
+    """HTTP request handler for AirRecover-AI API."""
+
+    def _send_json(self, status: int, payload: Any) -> None:
+        body = json.dumps(_json_safe(payload), allow_nan=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length).decode("utf-8")
+        return json.loads(raw) if raw.strip() else {}
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/health":
+                cfg = OllamaConfig.from_env()
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "status": "ok",
+                        "service": "airrecover-ai-api",
+                        "ollama_enabled": cfg.enabled,
+                        "ollama_model": cfg.model,
+                    },
+                )
+            elif path == "/api/network":
+                self._send_json(HTTPStatus.OK, _build_network_payload())
+            elif path == "/api/recovery/scenarios":
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "presets": list(SCENARIO_PRESETS.values()),
+                        "recent_runs": list(_RECENT_RUNS.values()),
+                    },
+                )
+            else:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"error": str(exc), "trace": traceback.format_exc()},
+            )
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            body = self._read_json_body()
+            if path == "/api/recovery/run":
+                preset_id = str(body.get("scenario_preset") or "baseline")
+                preset = SCENARIO_PRESETS.get(preset_id, SCENARIO_PRESETS["baseline"])
+                budget = body.get("budget", preset.get("budget"))
+                time_limit = float(body.get("time_limit_sec") or 30.0)
+
+                preds_df = _build_predictions_for_preset(preset_id)
+                config = RecoveryPipelineConfig(
+                    budget=float(budget) if budget is not None else None,
+                    time_limit_sec=time_limit,
+                )
+                result = run_recovery_pipeline(ml_predictions=preds_df, config=config)
+                context = build_recovery_context(result)
+                payload = {
+                    "scenario_preset": preset_id,
+                    "pipeline_result": result,
+                    "recovery_context": context,
+                }
+                _RECENT_RUNS[preset_id] = payload
+                self._send_json(HTTPStatus.OK, payload)
+
+            elif path == "/api/assistant/explain":
+                pipeline_result = body.get("pipeline_result")
+                if not isinstance(pipeline_result, dict):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "pipeline_result dict is required"},
+                    )
+                    return
+
+                context = build_recovery_context(pipeline_result)
+                cfg = OllamaConfig.from_env()
+                explanation = explain_recovery_result(pipeline_result, config=cfg)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ollama_enabled": cfg.enabled,
+                        "ollama_model": cfg.model,
+                        "explanation": explanation,
+                        "recovery_context": context,
+                    },
+                )
+            else:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                {"error": str(exc), "trace": traceback.format_exc()},
+            )
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        # Keep server logs concise
+        pass
+
+
+def main() -> None:
+    port = int(os.environ.get("AIRRECOVER_API_PORT", "8000"))
+    server = ThreadingHTTPServer(("127.0.0.1", port), AirRecoverHandler)
+    print(f"AirRecover-AI API listening on http://127.0.0.1:{port}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
