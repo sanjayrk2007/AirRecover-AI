@@ -238,7 +238,7 @@ class AirRecoverHandler(BaseHTTPRequestHandler):
 
                 preds_df = _build_predictions_for_preset(preset_id)
                 config = RecoveryPipelineConfig(
-                    budget=float(budget) if budget is not None else None,
+                    budget_usd=float(budget) if budget is not None else None,
                     time_limit_sec=time_limit,
                 )
                 result = run_recovery_pipeline(ml_predictions=preds_df, config=config)

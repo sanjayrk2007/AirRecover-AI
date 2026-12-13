@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AirRecover-AI &mdash; Operations Console</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="shell">
+
+  <aside class="railnav">
+    <div class="rail-brand">
+      <span class="rail-mark">AR</span>
+      <div class="rail-title">
+        <strong>AirRecover</strong>
+        <small>Operations Console</small>
+      </div>
+    </div>
+    <nav class="rail-tabs" id="nav-tabs">
+      <button class="rail-tab is-active" data-view="overview">
+        <span class="tab-index">01</span> Operations Overview
+      </button>
+      <button class="rail-tab" data-view="recovery">
+        <span class="tab-index">02</span> Recovery Management
+      </button>
+      <button class="rail-tab" data-view="analytics">
+        <span class="tab-index">03</span> Analytics
+      </button>
+      <button class="rail-tab" data-view="assistant">
+        <span class="tab-index">04</span> AI Operations Assistant
+      </button>
+    </nav>
+    <div class="rail-footer">
+      <div class="conn-row">
+        <span class="dot" id="conn-dot"></span>
+        <span id="conn-label">connecting&hellip;</span>
+      </div>
+      <div class="conn-sub" id="conn-sub">api.airrecover.local</div>
+    </div>
+  </aside>
+
+  <main class="stage">
+
+    <header class="stage-header">
+      <div class="header-left">
+        <h1 id="view-title">Operations Overview</h1>
+        <p id="view-sub">Live network state &middot; ML risk &middot; recovery posture</p>
+      </div>
+      <div class="header-right">
+        <label class="scenario-picker">
+          <span>Scenario</span>
+          <select id="scenario-select"></select>
+        </label>
+        <button class="btn btn-primary" id="run-recovery-btn">Run Recovery</button>
+      </div>
+    </header>
+
+    <!-- OVERVIEW -->
+    <section class="view is-active" id="view-overview">
+      <div class="kpi-row" id="kpi-row"></div>
+      <div class="split">
+        <div class="panel panel-map">
+          <div class="panel-head">
+            <h2>Flight Network</h2>
+            <div class="layer-controls" id="layer-controls">
+              <button class="chip is-active" data-layer="all">All flights</button>
+              <button class="chip" data-layer="delay">Delay risk</button>
+              <button class="chip" data-layer="cancel">Cancellation risk</button>
+            </div>
+          </div>
+          <div id="map" class="map-canvas"></div>
+          <div class="map-legend">
+            <span><i class="sw sw-ok"></i>On time</span>
+            <span><i class="sw sw-warn"></i>Elevated delay risk</span>
+            <span><i class="sw sw-crit"></i>Elevated cancellation risk</span>
+          </div>
+        </div>
+        <div class="panel panel-feed">
+          <div class="panel-head"><h2>Recent Events</h2></div>
+          <ul class="feed" id="events-feed"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- RECOVERY -->
+    <section class="view" id="view-recovery">
+      <div class="panel" id="recovery-status-panel">
+        <div class="panel-head">
+          <h2>Solver Status</h2>
+        </div>
+        <div class="solver-row" id="solver-row">
+          <p class="empty-note">No recovery run yet for this scenario. Choose a scenario and select &ldquo;Run Recovery&rdquo;.</p>
+        </div>
+      </div>
+      <div class="split">
+        <div class="panel panel-wide">
+          <div class="panel-head"><h2>Flight &rarr; Aircraft Assignments</h2></div>
+          <div class="table-wrap">
+            <table class="data-table" id="assignments-table">
+              <thead>
+                <tr><th>Flight</th><th>Origin</th><th>Destination</th><th>Assigned Tail</th><th>Status</th><th>Delay (min)</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Cost &amp; Impact</h2></div>
+          <div id="recovery-metrics" class="metric-stack"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Scenario Comparison</h2>
+          <button class="btn btn-ghost" id="refresh-compare-btn">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="compare-table">
+            <thead>
+              <tr><th>Scenario</th><th>Status</th><th>Total Cost</th><th>Cancellations</th><th>Reassignments</th><th>Avg Delay</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ANALYTICS -->
+    <section class="view" id="view-analytics">
+      <div class="split">
+        <div class="panel">
+          <div class="panel-head"><h2>Delay &amp; Cancellation Trend</h2></div>
+          <canvas id="chart-trend" height="220"></canvas>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Aircraft Utilization</h2></div>
+          <canvas id="chart-util" height="220"></canvas>
+        </div>
+      </div>
+      <div class="split">
+        <div class="panel">
+          <div class="panel-head"><h2>Recovery Cost Breakdown</h2></div>
+          <canvas id="chart-cost" height="220"></canvas>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Operational Performance</h2></div>
+          <div id="perf-metrics" class="metric-stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ASSISTANT -->
+    <section class="view" id="view-assistant">
+      <div class="split split-assistant">
+        <div class="panel panel-chat">
+          <div class="panel-head"><h2>Operations Assistant</h2><span class="badge badge-muted">Qwen3.5-4B &middot; explains validated results only</span></div>
+          <div class="chat-log" id="chat-log">
+            <div class="chat-msg chat-system">
+              Ask about the most recent recovery run &mdash; aircraft assignments, costs, constraints, or why a decision was made. The assistant explains backend-validated results; it cannot change them.
+            </div>
+          </div>
+          <form class="chat-input-row" id="chat-form">
+            <input type="text" id="chat-input" placeholder="e.g. Why was DL4821 reassigned to N221AR?" autocomplete="off" />
+            <button type="submit" class="btn btn-primary">Ask</button>
+          </form>
+        </div>
+        <div class="panel panel-evidence">
+          <div class="panel-head"><h2>Supporting Evidence</h2></div>
+          <div id="evidence-body" class="evidence-body">
+            <p class="empty-note">Evidence from the most recent recovery run will appear here once you ask a question.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="config.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
