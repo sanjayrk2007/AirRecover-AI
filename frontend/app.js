@@ -147,9 +147,16 @@
 
   // ------------------------------------------------------------- map ------
   function initMap() {
-    state.map = L.map("map", { zoomControl: true, attributionControl: false }).setView([39.5, -98.35], 4);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-      maxZoom: 10,
+    state.map = L.map("map", { zoomControl: true, attributionControl: true }).setView([39.5, -98.35], 4);
+    // CARTO's dark_all basemap tiles now require an API key and return
+    // "API KEY REQUIRED" instead of imagery. Use the standard OpenStreetMap
+    // tile service, which stays free and keyless, and apply a CSS filter
+    // (see .map-canvas .leaflet-tile-pane in styles.css) to match the
+    // console's dark theme. Leaflet's pan/zoom/marker/tooltip behavior is
+    // unaffected — only the tile source and attribution changed.
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors",
     }).addTo(state.map);
   }
 
@@ -267,9 +274,24 @@
 
   function statusPill(status) {
     const s = String(status || "").toLowerCase();
-    if (s.includes("optimal") || s === "success") return `<span class="status-pill status-ok">${status}</span>`;
+    if (s.includes("optimal") || s === "success" || s === "passed") return `<span class="status-pill status-ok">${status}</span>`;
     if (s.includes("infeasible") || s.includes("fail") || s.includes("error")) return `<span class="status-pill status-crit">${status}</span>`;
     return `<span class="status-pill status-warn">${status}</span>`;
+  }
+
+  // True schema: ctx.validation_metadata.independent_objective_validation.status
+  // (src/assistant/recovery_context.py), one of "passed" | "failed" |
+  // "skipped" | "not_reported" | "not_performed". The frontend previously
+  // read a nonexistent ctx.diagnostics.independent_validation.value.passed
+  // path, so this always rendered "not available". This reads the real
+  // field and renders the status the backend reports -- it never derives
+  // validation success from the solver's own optimal/feasible status: a solver status
+  // of "optimal" says nothing about whether the independent USD objective
+  // cross-check actually passed.
+  function renderIndependentValidationStatus(ctx) {
+    const status = ctx?.validation_metadata?.independent_objective_validation?.status;
+    if (!status) return "not available";
+    return statusPill(status);
   }
 
   function renderRecoveryView() {
@@ -294,7 +316,7 @@
       <div class="solver-stat"><span class="k">Has solution</span><span class="v">${diag.has_solution === undefined ? "—" : diag.has_solution}</span></div>
       <div class="solver-stat"><span class="k">Solve time</span><span class="v">${diag.solve_time_sec !== undefined ? diag.solve_time_sec.toFixed(2) + "s" : "—"}</span></div>
       <div class="solver-stat"><span class="k">Independent validation</span><span class="v">${
-        available(ctx?.diagnostics?.independent_validation) ? statusPill(ctx.diagnostics.independent_validation.value.passed ? "passed" : "failed") : "not available"
+        renderIndependentValidationStatus(ctx)
       }</span></div>
     `;
 
@@ -339,11 +361,17 @@
   }
 
   function firstDelayValue(byScenario) {
+    // byScenario: { [scenarioName]: { delay_min, excess_delay_min } }
+    // (src/optimization/recovery_pipeline.py:_recovery_decisions_section).
+    // Each scenario entry is an object, not a bare number — pull out
+    // delay_min explicitly instead of rendering the object itself.
     if (!byScenario) return null;
     const vals = Object.values(byScenario);
     if (!vals.length) return null;
     const v = vals[0];
-    return typeof v === "number" ? Math.round(v) : v;
+    if (typeof v === "number") return Math.round(v);
+    if (v && typeof v === "object" && typeof v.delay_min === "number") return Math.round(v.delay_min);
+    return null;
   }
 
   function renderCompareTable() {
@@ -429,9 +457,15 @@
       emptyCanvasNote("chart-trend", "No recovery runs executed yet this session — run recovery scenarios to populate trend data.");
     }
 
-    // Aircraft utilization: from the latest available run's assignments (operated vs idle tails).
+    // Aircraft utilization and cost breakdown below both reflect the ACTIVE
+    // scenario's run (state.activeScenario) -- the same run Recovery
+    // Management shows -- not simply the most-recently-inserted run in
+    // state.runsByScenario (object key insertion order), which could be a
+    // different scenario than the one currently selected and would make
+    // Analytics and Recovery Management disagree on cost for what looks
+    // like "the current scenario".
     destroyChart("util");
-    const latestRun = Object.values(state.runsByScenario).slice(-1)[0];
+    const latestRun = state.runsByScenario[state.activeScenario];
     const assignments = latestRun?.pipeline_result?.recovery_decisions?.aircraft_assignments;
     if (assignments && state.network?.aircraft) {
       showCanvas("chart-util");
@@ -463,7 +497,7 @@
         type: "bar",
         data: {
           labels: ["Cancellation", "Expected delay", "Excess penalty"],
-          datasets: [{ data: [cb.cancellation_cost, cb.expected_delay_cost, cb.expected_excess_penalty], backgroundColor: ["#E8544B", "#F2A33C", "#8A92B8"] }],
+          datasets: [{ label: "Cost (USD)", data: [cb.cancellation_cost, cb.expected_delay_cost, cb.expected_excess_penalty], backgroundColor: ["#E8544B", "#F2A33C", "#8A92B8"] }],
         },
         options: chartOpts(theme, true),
       });
@@ -522,6 +556,12 @@
     log.scrollTop = log.scrollHeight;
   }
 
+  // Real recovery-context schema (src/assistant/recovery_context.py):
+  // top-level fields validation_metadata, objective_value_and_cost_breakdown_usd,
+  // cancellation_decisions, ml_predictions_and_confidence -- the context
+  // has no diagnostics/decisions/predictions sub-namespace. Reading those
+  // nonexistent paths meant this panel always fell through to the
+  // "no available facts" empty state.
   function renderEvidence(context) {
     const box = $("#evidence-body");
     if (!context) {
@@ -529,19 +569,19 @@
       return;
     }
     const facts = [];
-    if (available(context.diagnostics?.independent_validation)) {
-      const v = context.diagnostics.independent_validation.value;
-      facts.push(["Independent validation", v.passed ? "Passed" : "Failed"]);
+    const independentStatus = context.validation_metadata?.independent_objective_validation?.status;
+    if (independentStatus) {
+      facts.push(["Independent validation", independentStatus]);
     }
-    if (context.decisions && available(context.decisions.cost_breakdown)) {
-      const cb = context.decisions.cost_breakdown.value;
+    if (available(context.objective_value_and_cost_breakdown_usd)) {
+      const cb = context.objective_value_and_cost_breakdown_usd.value;
       facts.push(["Total objective (USD)", fmtUsd(cb.total_objective)]);
     }
-    if (context.decisions && available(context.decisions.cancellation_decisions)) {
-      facts.push(["Cancelled flights", context.decisions.cancellation_decisions.value.length]);
+    if (available(context.cancellation_decisions)) {
+      facts.push(["Cancelled flights", context.cancellation_decisions.value.length]);
     }
-    if (context.predictions && available(context.predictions)) {
-      facts.push(["Flights scored by ML", context.predictions.value.flights_scored]);
+    if (available(context.ml_predictions_and_confidence)) {
+      facts.push(["Flights scored by ML", context.ml_predictions_and_confidence.value.flights_scored]);
     }
     if (!facts.length) {
       box.innerHTML = `<p class="empty-note">Recovery context has no available facts for this run (see solver status).</p>`;

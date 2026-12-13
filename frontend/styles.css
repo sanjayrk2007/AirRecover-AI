@@ -138,6 +138,10 @@ button, select, input { font-family: inherit; }
 /* ---------- Map ---------- */
 .panel-map { display: flex; flex-direction: column; }
 .map-canvas { height: 420px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border-soft); background: #0B1024; }
+/* OpenStreetMap tiles are light by default; invert/adjust to match the console's dark theme. */
+.map-canvas .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.6); }
+.map-canvas .leaflet-control-attribution { background: rgba(10, 14, 26, 0.75); color: var(--muted); }
+.map-canvas .leaflet-control-attribution a { color: var(--muted); }
 .layer-controls { display: flex; gap: 6px; }
 .chip {
   background: transparent; border: 1px solid var(--border); color: var(--muted);
