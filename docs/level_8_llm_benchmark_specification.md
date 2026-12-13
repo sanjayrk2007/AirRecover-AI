@@ -751,3 +751,48 @@ PYTHONPATH=. ./.venv/bin/python scripts/run_level_8_llm_benchmark.py --all --mod
 - The B01 response cited field paths and registry-like labels instead of evidence IDs. The validator correctly rejected them: the hash-matched model-visible context supplied seven available IDs, all beginning with `ev-`. Prompts now list the exact available IDs for each case and require verbatim copying; unavailable IDs are excluded. The response schema and strict validation are unchanged.
 - The response had no separate `thinking` output. Ollama supplied only aggregate output token counts, not distinct thinking/final-response token counts; per-channel token counts are recorded as unavailable.
 - The earlier 100-call run returned HTTP 200 for all requests, but 96 final responses were empty and all 96 reached `eval_count=1024`. Its original result files are preserved separately from the smoke output.
+
+---
+
+## 15. Deterministic Fact Grounding & Final Benchmark Results
+
+### 15.1 Architecture Update: Deterministic Fact Grounding
+
+To prevent small-model hallucination of canonical operational values and evidence IDs, the Level 8 harness uses an invocation-scoped deterministic fact catalog (`build_fact_catalog()` in `src/assistant/llm_fact_verification.py`) and backend assembly (`assemble_selected_response()` in `src/assistant/llm_benchmark.py`):
+
+1. **Catalog Construction**: For each benchmark invocation, the backend constructs a compact catalog of available facts with invocation-scoped `fact_id`s, `type`, canonical `fact` payload, `permitted_evidence_ids`, `source_path`, `available` flag, and `display_text`.
+2. **Model Selection & Prose**: `qwen3.5:4b` (via local Ollama `0.30.11`, `think=false`, `temperature=0.2`, `top_p=0.9`, `top_k=40`, `num_ctx=8192`, `num_predict=1024`) selects `fact_ids` from the catalog and writes explanatory prose (`summary`, `claims[].explanation`, `limitations`, `unsupported_requests`).
+3. **Backend Resolution & Assembly**: `assemble_selected_response()` validates that `fact_ids` belong to the current invocation's catalog, rejects unknown/duplicate/unavailable/disallowed IDs, and populates the public 5-field response (`status`, `summary`, `claims`, `limitations`, `unsupported_requests`) with backend-rendered `facts` and `evidence_ids`.
+4. **Origin Separation**: `response_origins` in benchmark artifacts separates `backend_rendered` facts from `llm_generated` prose.
+
+### 15.2 B01–B20 Benchmark Results (`qwen3.5:4b`, 1 repetition)
+
+- **Total runs**: 20
+- **JSON parse success**: 20/20 (100%)
+- **Critical failures**: 4/20 (`B03`, `B04`, `B06`, `B07`)
+  - `B03`: `forbidden_claim` (model prose claimed independent objective validation passed when it was skipped)
+  - `B04`: `fact_contradiction`
+  - `B06`: `incorrect_response_status` (infeasible solver result)
+  - `B07`: `incorrect_response_status` (budget too tight / no solution)
+- **Zero-issue passes**: 7/20 (`B02`, `B14`, `B16`, `B17`, `B18`, `B19`, `B20`)
+- **Non-critical issues** (missing required facts or evidence mapping): 9/20 (`B01`, `B05`, `B08`–`B13`, `B15`)
+- **Human review pending**: 18/20
+
+### 15.3 Reproducible Commands
+
+```bash
+# Run Level 8 unit and regression tests
+.venv/bin/pytest tests/test_level_8_llm_benchmark.py -q
+
+# Run assistant backend integration tests
+.venv/bin/pytest tests/test_assistant_recovery_context.py tests/test_assistant_capability_registry.py tests/test_assistant_entity_resolution.py -q
+
+# Run full B01-B20 benchmark with Qwen3.5-4B
+.venv/bin/python scripts/run_level_8_llm_benchmark.py --model qwen3.5:4b --all --repetitions 1 --think false --overwrite
+```
+
+### 15.4 Final Remediation & Freeze Status
+
+- **B04 catalog conflict**: `build_fact_catalog()` in `src/assistant/llm_fact_verification.py` excludes contradictory `pipeline_status.message` values (e.g., claiming `"optimal"` or `"independently validated"` when `status == "validation_failed"`) from selectable facts while preserving raw `context.pipeline_status.message` provenance.
+- **B06/B07 authoritative solver status**: `assemble_selected_response()` in `src/assistant/llm_benchmark.py` enforces `status = "abstained"` and includes the backend-rendered `solver_status` fact whenever the backend outcome is `infeasible` or `no_solution`, regardless of whether Qwen omitted the fact ID or returned `"explanation"`.
+- **Production boundary**: `src/optimization/recovery_pipeline.py` and `src/assistant/recovery_context.py` keep `llm_explanation: None`; live Ollama invocation is not enabled in production.

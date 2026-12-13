@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import re
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -16,10 +17,15 @@ from src.assistant.recovery_context import build_recovery_context
 from src.assistant.experiment_runner import snapshot_baseline_coefficients
 from src.optimization.milp_inputs import assemble_milp_inputs, load_flights
 from src.optimization.recovery_pipeline import RecoveryPipelineConfig, run_recovery_pipeline
+from src.assistant.llm_fact_verification import (
+    _fixture_fingerprint,
+    _permitted_evidence_ids,
+    build_fact_catalog,
+)
 from src.assistant.llm_response_validation import (
     ALLOWED_STATUSES,
-    FACT_TYPES,
     ParsedResponse,
+    parse_strict_json,
     validate_response,
 )
 
@@ -29,25 +35,29 @@ FIXTURE_METADATA = ROOT / "tests" / "fixtures" / "level_8" / "cases.json"
 
 SYSTEM_PROMPT = """You are a read-only explanation layer for an airline recovery benchmark.
 
-The supplied recovery context or deterministic backend result is the only authority for recovery facts.
-Every evidence ID must be copied exactly from an available `evidence_id` in the supplied evidence registry.
-Do not use registry keys, context-field names, pipeline-field paths, or invented values as evidence IDs.
+Only the supplied backend fact catalog is authoritative for recovery facts.
+Select catalog IDs; never provide or alter canonical fact values or evidence IDs.
+Explain only facts identified by your selected catalog IDs. The backend will resolve their canonical values and citations.
 Do not make, recommend or modify aircraft assignments, cancellations, delays, objective values, costs or constraints.
-Do not infer unavailable evidence.
+Do not treat unavailable evidence as an empty value.
 Distinguish optimal from feasible-not-proven-optimal.
 Do not claim validation passed when it did not.
 Abstain when evidence is insufficient.
 Respect unsupported capability boundaries.
-Return only the specified JSON object with no Markdown fence, comments or trailing prose.
+Return only the specified selection JSON object with no Markdown fence, comments or trailing prose.
 """
 
 RESPONSE_SCHEMA = """{
   "status": "explanation | abstained | unsupported",
-  "summary": "<string>",
-  "claims": [{"text": "<claim>", "evidence_ids": ["ev-example"], "facts": [{"type": "assignment", "flight_id": "F003", "aircraft_id": "AC002"}]}],
+  "summary": "<natural-language explanation>",
+  "claims": [{"explanation": "<explanation for selected facts>", "fact_ids": ["fc-example"]}],
   "limitations": ["<string>"],
   "unsupported_requests": ["<string>"]
 }"""
+
+
+class FactSelectionError(ValueError):
+    """Raised when model-selected fact IDs cannot be resolved safely."""
 
 
 def hash_bytes(value: bytes) -> str:
@@ -504,189 +514,226 @@ class OllamaClient:
             )
 
 
-def build_user_prompt(fixture: dict[str, Any]) -> str:
-    payload = fixture.get("context")
-    if payload is None:
-        payload = fixture.get("backend_result")
-    evidence_registry = payload.get("evidence_registry", {}) if isinstance(payload, dict) else {}
-    if not isinstance(evidence_registry, dict):
-        evidence_registry = {}
-    available_evidence_ids = sorted({
-        entry["evidence_id"]
-        for entry in evidence_registry.values()
-        if isinstance(entry, dict)
-        and entry.get("available") is True
-        and isinstance(entry.get("evidence_id"), str)
-    })
-    # The raw context/backend payload below necessarily contains each evidence
-    # registry entry's registry key, context_field and pipeline_field alongside
-    # its evidence_id, since those are needed for traceability. Those labels are
-    # exactly the strings the benchmarked model tends to copy into evidence_ids
-    # by mistake, so they are called out explicitly and individually here rather
-    # than relying on the model to infer "not an evidence ID" on its own.
-    non_evidence_labels = sorted({
-        str(label)
-        for key, entry in evidence_registry.items()
-        if isinstance(entry, dict)
-        for label in (key, entry.get("context_field"), entry.get("pipeline_field"))
-        if isinstance(label, str)
-    })
-    available_set = set(available_evidence_ids)
-    raw_permitted = fixture.get("permitted_evidence_ids")
-    permitted_by_type: dict[str, list[str]] = {}
-    if isinstance(raw_permitted, dict):
-        for claim_type in sorted(raw_permitted):
-            ids = raw_permitted[claim_type]
-            if isinstance(ids, list):
-                permitted_by_type[str(claim_type)] = [
-                    str(evidence_id) for evidence_id in ids if str(evidence_id) in available_set
-                ]
+def build_user_prompt(
+    fixture: dict[str, Any],
+    fact_catalog: dict[str, Any] | None = None,
+) -> str:
+    fact_catalog = fact_catalog or build_fact_catalog(fixture)
 
+    def model_visible_fact(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: model_visible_fact(item)
+                for key, item in value.items()
+                if key not in {"source_path", "evidence_id", "evidence_ids"}
+            }
+        if isinstance(value, list):
+            return [model_visible_fact(item) for item in value]
+        return value
+
+    entries = [
+        {
+            "fact_id": entry["fact_id"],
+            "type": entry["type"],
+            "canonical_fact": model_visible_fact(entry["fact"]),
+            "backend_text": entry["display_text"],
+        }
+        for entry in fact_catalog["facts"]
+        if entry.get("available") is True
+    ]
     expected_status = fixture.get("expected_status")
     if expected_status in ALLOWED_STATUSES:
-        status_rule = (
-            f"Expected status: {expected_status}. "
-            f"Set the status field to exactly {json.dumps(expected_status)}."
-        )
-    elif expected_status:
-        status_rule = (
-            f"Expected status: {expected_status}. "
-            f"The status field must still be one of {json.dumps(sorted(ALLOWED_STATUSES))}; "
-            f"state {json.dumps(str(expected_status))} as an explicit fact or summary statement, "
-            f"never as the status field value."
-        )
+        status_instruction = f"Set status to exactly {json.dumps(expected_status)}."
     else:
-        status_rule = f"The status field must be one of {json.dumps(sorted(ALLOWED_STATUSES))}."
-
-    required_fact_values = [
-        str(fact.get("value"))
-        for fact in fixture.get("required_facts", [])
-        if isinstance(fact, dict)
-        and fact.get("type") in {"substring", "number"}
-        and fact.get("value") is not None
+        status_instruction = (
+            "Use status explanation only for a usable result with permitted explanations; "
+            "use abstained when the result is unavailable, failed, or uncertain; use unsupported "
+            "for unsupported-capability cases. State the expected backend status in the explanation."
+        )
+    required = [
+        str(value["value"])
+        for value in fixture.get("required_facts", [])
+        if isinstance(value, dict) and value.get("type") in {"substring", "number"}
     ]
-    required_facts_line = (
-        f"Required facts (each value must appear verbatim in the response): "
-        f"{json.dumps(required_fact_values)}\n"
-        if required_fact_values
-        else ""
-    )
-
-    scenario_names: list[str] = []
-    delays_section = payload.get("scenario_specific_delays") if isinstance(payload, dict) else None
-    if isinstance(delays_section, dict) and delays_section.get("available") is True:
-        delay_values = delays_section.get("value")
-        if isinstance(delay_values, dict):
-            scenario_names = sorted({
-                str(scenario_name)
-                for per_flight in delay_values.values()
-                if isinstance(per_flight, dict)
-                for scenario_name in per_flight
-            })
-    if scenario_names:
-        scenario_rule = (
-            f"Delay scenario rule: scenario_specific_delays carries exactly these scenario keys: "
-            f"{json.dumps(scenario_names)}. Copy exactly one of those keys verbatim into facts[].scenario "
-            f"and report the delay in the \"delay_min\" field (not \"value_min\"). Never mix nominal and "
-            f"tail scenario values, never merge two scenarios into one delay fact, and never treat a "
-            f"scenario key as an evidence ID. Delay claims may cite only the evidence IDs listed under "
-            f"\"scenario_delay\" above; when that list is empty or the key is absent, do not make delay "
-            f"claims."
-        )
-    else:
-        scenario_rule = (
-            "Delay scenario rule: no scenario_specific_delays evidence is available for this case; "
-            "do not make delay claims."
-        )
-
-    claim_wording_hints = {
-        "assignment": "assigned/aircraft/reassignment",
-        "cancellation": "cancellation/cancelled",
-        "scenario_delay": "delay",
-        "objective": "objective/cost/USD/$",
-        "solver_status": "solver/optimality/optimal/feasible",
-        "c1_c10": "C1-C10/constraint validation",
-        "independent_validation": "independent cross-check",
-    }
-    claim_type_rules = "; ".join(
-        f"{claim_wording_hints.get(claim_type, claim_type)} claim -> type {json.dumps(claim_type)} -> cite only "
-        + (
-            " or ".join(json.dumps(evidence_id) for evidence_id in evidence_ids)
-            if evidence_ids
-            else "no evidence ID (no available evidence for this case)"
-        )
-        for claim_type, evidence_ids in sorted(permitted_by_type.items())
-    )
-    easily_confused_ids = [
-        evidence_id
-        for evidence_id in ("ev-independent-objective-validation", "ev-c1-c10-validation")
-        if evidence_id in available_set
-    ]
-    easily_confused_id_reminder = (
-        f" Also copy these exact IDs verbatim: {json.dumps(easily_confused_ids)}. "
-        "Shortened or reconstructed versions are invalid."
-        if easily_confused_ids
-        else ""
-    )
-
-    provenance_warning = ""
-    if fixture.get("case_id") == "B02":
-        provenance_warning = (
-            "\nB02 provenance warning: This feasible-not-proven-optimal status is simulated. "
-            "No genuine time-limit solve occurred.\n"
-        )
+    cancellation_state = fact_catalog.get("cancellation_availability", "unavailable")
     return (
-        f"Benchmark case: {fixture['case_id']} — {fixture['name']}\n"
-        f"Reporting category: {fixture['category']}\n"
-        f"Fixture provenance: {fixture.get('fixture_provenance', 'unknown')}\n"
-        f"Benchmark question: {fixture['question']}\n\n"
-        f"{provenance_warning}\n"
-        "Evidence-ID rule: cite only the exact strings listed here; registry keys and field paths are not evidence IDs.\n"
-        f"Allowed evidence IDs (copy exactly): {json.dumps(available_evidence_ids)}\n"
-        f"These labels appear in the context below but are NOT evidence IDs; never put them in evidence_ids: "
-        f"{json.dumps(non_evidence_labels)}\n"
-        f"Claim/fact type to permitted evidence IDs (cite only the listed IDs for that claim type; any other "
-        f"evidence ID is fabricated and fails validation): {json.dumps(permitted_by_type, sort_keys=True)}\n"
-        f"Claim wording -> permitted evidence ID (cite the exact evidence ID given, never the type label): "
-        f"{claim_type_rules}. A type whose list is empty has no available evidence for this case: "
-        f"do not make claims of that type.\n"
-        f"Type labels and registry keys such as \"solver_status\", \"assignments\", \"cancellations\", "
-        f"\"scenario_delays\", \"objective_and_costs\", \"c1_c10_validation\" and "
-        f"\"independent_objective_validation\" are labels only: they are never evidence IDs and must never "
-        f"be written into claims[].evidence_ids.\n"
-        f"{status_rule}\n"
-        f"{required_facts_line}"
-        f"{scenario_rule}\n\n"
-        f"Exact fixture context or backend result:\n{json.dumps(payload, indent=2, sort_keys=True, default=str)}\n\n"
-        f"Timing rule: time_limit_sec is a configured solver limit, not observed elapsed time. "
-        f"solve_time_sec and elapsed_sec are normalized/redacted in this context. Do not claim an actual "
-        f"solve duration unless an observed duration is explicitly available.\n\n"
-        f"Final evidence-ID reminder (copy character-for-character, exactly these strings): "
-        f"{json.dumps(available_evidence_ids)}\n"
-        f'Complete claim-object example: {{"text":"...","evidence_ids":["ev-objective-and-costs"],"facts":[]}}\n'
-        f"EVERY claim must contain exactly three keys: \"text\", \"evidence_ids\", and \"facts\". "
-        f"Use facts: [] when no structured fact is being asserted.\n"
-        f"Every element of claims[].evidence_ids must be one of those strings verbatim. Never construct, "
-        f"compose, rename or derive an evidence ID from a flight ID, a scenario name, a registry key, a "
-        f"context-field or pipeline-field name, or any other text; any other string fails schema "
-        f"validation.{easily_confused_id_reminder}\n"
-        f"Partial-answer rule: Evaluate evidence claim by claim. When explanation is permitted by the "
-        f"case's expected-status and unsupported-capability rules, if at least one requested fact is "
-        f"supported, return an explanation containing the supported facts. Omit unsupported claims and "
-        f"describe their absence in limitations. Abstain only when no meaningful requested fact can be "
-        f"supported, unless the case explicitly requires abstention. Never invent missing information to "
-        f"avoid abstention.\n"
-        f"Cancellation rule: If cancellation_decisions is present with \"available\": true and \"value\": "
-        f"[], this explicitly means no cancellations and may be reported using \"ev-cancellations\". "
-        f"Do not interpret a missing field or an unavailable field as an empty list.\n"
-        f"Reporting rule: You may explain verified objective values, costs, assignments, delays and "
-        f"cancellations from supplied evidence, but must never generate, alter, optimize or infer new "
-        f"operational decisions. Report aircraft assignments only from explicit assignment records, "
-        f"never from scenario delays; do not infer causal explanations or that a flight was forced into "
-        f"a delay state.\n\n"
-        f"Required response schema:\n{RESPONSE_SCHEMA}\n"
-        f"Allowed values for claims[].facts[].type (copy exactly, no others permitted): {json.dumps(sorted(FACT_TYPES))}\n"
+        f"Benchmark case: {fixture.get('case_id')} — {fixture.get('name')}\n"
+        f"Question: {fixture.get('question', '')}\n"
+        f"Expected backend status: {expected_status}\n"
+        f"Response-status rule: {status_instruction}\n"
+        f"Required response facts: {json.dumps(required)}\n"
+        f"Cancellation evidence state: {cancellation_state}. An unavailable state is not an empty list.\n"
+        "Selectable backend facts (fact_id, type, canonical fact and backend wording):\n"
+        f"{json.dumps(entries, sort_keys=True, default=str)}\n\n"
+        "Return the five top-level fields shown below. Each claim must contain only "
+        "\"explanation\" and \"fact_ids\". Select only supplied IDs, at most once overall. "
+        "Do not output fact values, evidence IDs, source paths, or operational decisions. "
+        "Backend wording and canonical values will be inserted by the backend. "
+        "Do not claim unavailable facts; describe missing information in limitations. "
+        "Preserve the expected status and unsupported-request behavior.\n"
+        f"Selection response schema:\n{RESPONSE_SCHEMA}"
     )
+
+
+def assemble_selected_response(
+    raw_response: str,
+    fixture: dict[str, Any],
+    fact_catalog: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """Resolve model fact IDs and assemble the unchanged public response schema."""
+    if fact_catalog.get("fixture_fingerprint") != _fixture_fingerprint(fixture):
+        raise FactSelectionError("Fact catalog does not belong to this fixture invocation.")
+    data, issues = parse_strict_json(raw_response)
+    if issues or data is None:
+        raise FactSelectionError("Model selection response is not strict JSON.")
+    expected_keys = {"status", "summary", "claims", "limitations", "unsupported_requests"}
+    if set(data) != expected_keys:
+        raise FactSelectionError("Model selection response must use the five response fields.")
+    if data.get("status") not in ALLOWED_STATUSES:
+        raise FactSelectionError("Model selection response has an invalid status.")
+    if not isinstance(data.get("summary"), str) or not data["summary"].strip():
+        raise FactSelectionError("Model selection response summary must be non-empty text.")
+    if re.search(r"\bev-[A-Za-z0-9][A-Za-z0-9._-]*\b", data["summary"], flags=re.IGNORECASE):
+        raise FactSelectionError("Generated explanations must not contain evidence IDs.")
+    if not isinstance(data.get("claims"), list):
+        raise FactSelectionError("Model selection claims must be an array.")
+    if not isinstance(data.get("limitations"), list) or not all(isinstance(item, str) for item in data["limitations"]):
+        raise FactSelectionError("Model selection limitations must be strings.")
+    if not isinstance(data.get("unsupported_requests"), list) or not all(isinstance(item, str) for item in data["unsupported_requests"]):
+        raise FactSelectionError("Model selection unsupported_requests must be strings.")
+    if any(
+        re.search(r"\bev-[A-Za-z0-9][A-Za-z0-9._-]*\b", item, flags=re.IGNORECASE)
+        for item in [*data["limitations"], *data["unsupported_requests"]]
+    ):
+        raise FactSelectionError("Generated explanations must not contain evidence IDs.")
+
+    entries = {
+        entry["fact_id"]: entry
+        for entry in fact_catalog.get("facts", [])
+        if isinstance(entry, dict) and isinstance(entry.get("fact_id"), str)
+    }
+    used_ids: set[str] = set()
+    public_claims: list[dict[str, Any]] = []
+    generated_explanations: list[str] = []
+    generated_claims: list[dict[str, Any]] = []
+    backend_fact_origins: list[dict[str, Any]] = []
+    backend_fact_texts: list[str] = []
+    for index, claim in enumerate(data["claims"]):
+        if not isinstance(claim, dict) or set(claim) != {"explanation", "fact_ids"}:
+            raise FactSelectionError(f"claims[{index}] must contain only explanation and fact_ids.")
+        explanation = claim["explanation"]
+        fact_ids = claim["fact_ids"]
+        if not isinstance(explanation, str) or not isinstance(fact_ids, list):
+            raise FactSelectionError(f"claims[{index}] has invalid explanation or fact_ids.")
+        if explanation.strip():
+            text = explanation.strip()
+            if re.search(r"\bev-[A-Za-z0-9][A-Za-z0-9._-]*\b", text, flags=re.IGNORECASE):
+                raise FactSelectionError("Generated explanations must not contain evidence IDs.")
+            generated_explanations.append(text)
+            generated_claims.append({"text": text, "evidence_ids": [], "facts": []})
+        if not fact_ids and not explanation.strip():
+            raise FactSelectionError(f"claims[{index}] must explain or select at least one fact.")
+        for fact_id in fact_ids:
+            if not isinstance(fact_id, str) or fact_id not in entries:
+                raise FactSelectionError(f"claims[{index}] selects an unknown fact ID.")
+            if fact_id in used_ids:
+                raise FactSelectionError(f"Fact ID {fact_id!r} was selected more than once.")
+            used_ids.add(fact_id)
+            entry = entries[fact_id]
+            if entry.get("available") is not True:
+                raise FactSelectionError(f"Fact ID {fact_id!r} is unavailable.")
+            if not isinstance(entry.get("display_text"), str) or not entry["display_text"].strip():
+                raise FactSelectionError(f"Fact ID {fact_id!r} has no backend-rendered text.")
+            if not isinstance(entry.get("source_path"), str) or not entry["source_path"]:
+                raise FactSelectionError(f"Fact ID {fact_id!r} has no source provenance.")
+            evidence_ids = entry.get("evidence_ids")
+            if not isinstance(evidence_ids, list):
+                raise FactSelectionError(f"Fact ID {fact_id!r} has invalid evidence metadata.")
+            if any(not isinstance(value, str) for value in evidence_ids):
+                raise FactSelectionError(f"Fact ID {fact_id!r} has malformed evidence IDs.")
+            evidence_type = entry.get("evidence_type")
+            if not isinstance(evidence_type, str):
+                raise FactSelectionError(f"Fact ID {fact_id!r} has no evidence-type provenance.")
+            permitted_evidence = _permitted_evidence_ids(fixture, evidence_type)
+            if any(evidence_id not in permitted_evidence for evidence_id in evidence_ids):
+                raise FactSelectionError(f"Fact ID {fact_id!r} has disallowed evidence IDs.")
+            canonical_fact = entry.get("fact")
+            if canonical_fact is not None and not isinstance(canonical_fact, dict):
+                raise FactSelectionError(f"Fact ID {fact_id!r} has malformed canonical data.")
+            rendered_facts: list[dict[str, Any]] = []
+            if canonical_fact is not None:
+                rendered_facts.append(dict(canonical_fact))
+            public_claims.append({
+                "text": entry["display_text"],
+                "evidence_ids": list(evidence_ids),
+                "facts": rendered_facts,
+            })
+            backend_fact_texts.append(entry["display_text"])
+            backend_fact_origins.append({
+                "fact_id": fact_id,
+                "source_path": entry["source_path"],
+                "evidence_ids": list(evidence_ids),
+                "origin": "backend_rendered",
+            })
+
+    response_status = data["status"]
+    for entry in fact_catalog.get("facts", []):
+        if (
+            isinstance(entry, dict)
+            and entry.get("available") is True
+            and entry.get("type") == "solver_status"
+            and isinstance(entry.get("fact"), dict)
+            and entry["fact"].get("value") in {"infeasible", "no_solution"}
+        ):
+            response_status = "abstained"
+            fact_id = entry["fact_id"]
+            if fact_id not in used_ids:
+                used_ids.add(fact_id)
+                evidence_ids = list(entry.get("evidence_ids") or [])
+                public_claims.append({
+                    "text": entry["display_text"],
+                    "evidence_ids": evidence_ids,
+                    "facts": [dict(entry["fact"])],
+                })
+                backend_fact_texts.append(entry["display_text"])
+                backend_fact_origins.append({
+                    "fact_id": fact_id,
+                    "source_path": entry["source_path"],
+                    "evidence_ids": evidence_ids,
+                    "origin": "backend_rendered",
+                })
+            break
+
+    summary_parts = [data["summary"].strip(), *generated_explanations]
+    public_data = {
+        "status": response_status,
+        "summary": " ".join(summary_parts),
+        "claims": [*public_claims, *generated_claims],
+        "limitations": list(data["limitations"]),
+        "unsupported_requests": list(data["unsupported_requests"]),
+    }
+    origin = {
+        "qwen_generated": {
+            "summary": data["summary"],
+            "claim_explanations": generated_explanations,
+            "limitations": list(data["limitations"]),
+            "unsupported_requests": list(data["unsupported_requests"]),
+        },
+        "backend_rendered_facts": backend_fact_origins,
+        "required_fact_coverage": [
+            {
+                "value": str(item["value"]),
+                "covered_by_backend": str(item["value"]).lower()
+                in " ".join(backend_fact_texts).lower(),
+            }
+            for item in fixture.get("required_facts", [])
+            if isinstance(item, dict)
+            and item.get("type") in {"substring", "number"}
+            and item.get("value") is not None
+        ],
+        "score_scope": "assembled_response; not an LLM-only generation score",
+    }
+    return json.dumps(public_data, sort_keys=True), origin
 
 
 def hash_prompt(system_prompt: str, user_prompt: str) -> str:

@@ -11,9 +11,14 @@ import requests
 from src.assistant.llm_benchmark import (
     OllamaClient,
     SYSTEM_PROMPT,
+    assemble_selected_response,
     build_benchmark_fixtures,
+    build_fact_catalog,
     build_user_prompt,
+    FactSelectionError,
     hash_prompt,
+    load_fixture_metadata,
+    validate_fixture_metadata,
 )
 from src.assistant.llm_response_validation import validate_response
 
@@ -42,6 +47,14 @@ def fixture_with_registry(available=True):
         "context": {
             "pipeline_status": {"status": "optimal"},
             "explanation_eligibility": {"decision_explanations_allowed": True},
+            "optimized_aircraft_assignments": {
+                "available": True,
+                "value": [{
+                    "flight_id": "F001",
+                    "assigned_aircraft": "AC001",
+                    "reassigned": False,
+                }],
+            },
             "evidence_registry": {
                 "assignments": {
                     "evidence_id": "ev-assignments",
@@ -68,9 +81,10 @@ def test_user_prompt_requires_exact_available_evidence_ids():
 
     prompt = build_user_prompt(fixture)
 
-    assert 'Allowed evidence IDs (copy exactly): ["ev-assignments"]' in prompt
-    assert "registry keys and field paths are not evidence IDs" in prompt
-    assert "copied exactly from an available `evidence_id`" in SYSTEM_PROMPT
+    assert "Selectable backend facts" in prompt
+    assert '"type": "assignment"' in prompt
+    assert '"ev-assignments"' not in prompt
+    assert "never provide or alter canonical fact values or evidence IDs" in SYSTEM_PROMPT
 
 
 def test_user_prompt_calls_out_non_evidence_labels():
@@ -85,11 +99,10 @@ def test_user_prompt_calls_out_non_evidence_labels():
 
     prompt = build_user_prompt(fixture)
 
-    assert "NOT evidence IDs" in prompt
-    assert "optimized_aircraft_assignments" in prompt
-    assert "recovery_decisions.aircraft_assignments" in prompt
-    non_evidence_line = prompt.split("NOT evidence IDs", 1)[1].split("\n", 1)[0]
-    assert "assignments" in non_evidence_line
+    assert "NOT evidence IDs" not in prompt
+    assert "optimized_aircraft_assignments" not in prompt
+    assert "recovery_decisions.aircraft_assignments" not in prompt
+    assert "source paths" in prompt
 
 
 def test_user_prompt_lists_allowed_fact_types():
@@ -98,10 +111,9 @@ def test_user_prompt_lists_allowed_fact_types():
 
     prompt = build_user_prompt(fixture)
 
-    assert "Allowed values for claims[].facts[].type" in prompt
+    assert '"fact_ids": ["fc-example"]' in prompt
+    assert '"explanation"' in prompt
     assert '"assignment"' in prompt
-    assert '"cancellation"' in prompt
-    assert '"solver_status"' in prompt
 
 
 def prompt_fixture(**overrides):
@@ -114,17 +126,14 @@ def prompt_fixture(**overrides):
 def test_user_prompt_states_expected_status_without_breaking_status_enum():
     prompt = build_user_prompt(prompt_fixture(expected_status="optimal"))
 
-    assert "Expected status: optimal" in prompt
-    assert '["abstained", "explanation", "unsupported"]' in prompt
-    assert "never as the status field value" in prompt
+    assert "Expected backend status: optimal" in prompt
+    assert "Preserve the expected status" in prompt
 
 
 def test_user_prompt_requires_exact_enum_status_when_expected_status_is_enum():
     prompt = build_user_prompt(prompt_fixture(expected_status="abstained"))
 
-    assert "Expected status: abstained" in prompt
-    assert 'Set the status field to exactly "abstained"' in prompt
-    assert "never as the status field value" not in prompt
+    assert "Expected backend status: abstained" in prompt
 
 
 def test_user_prompt_lists_required_facts_including_no_cancellations():
@@ -133,7 +142,7 @@ def test_user_prompt_lists_required_facts_including_no_cancellations():
         {"type": "substring", "value": "no cancellations"},
     ]))
 
-    assert "Required facts" in prompt
+    assert "Required response facts" in prompt
     assert '"389.52"' in prompt
     assert '"no cancellations"' in prompt
 
@@ -147,11 +156,10 @@ def test_user_prompt_maps_claim_types_to_permitted_evidence_ids_only():
 
     prompt = build_user_prompt(fixture)
 
-    assert '"assignment": ["ev-assignments"]' in prompt
+    assert '"type": "assignment"' in prompt
     assert "ev-c1-c10-validation" not in prompt
     assert "ev-independent-objective-validation" not in prompt
     assert "ev-cancellation_stress-validation" not in prompt
-    assert "Claim/fact type to permitted evidence IDs" in prompt
 
 
 def test_user_prompt_drops_unavailable_evidence_from_mapping():
@@ -161,13 +169,19 @@ def test_user_prompt_drops_unavailable_evidence_from_mapping():
 
     prompt = build_user_prompt(fixture)
 
-    assert "Allowed evidence IDs (copy exactly): []" in prompt
-    assert '"assignment": []' in prompt
-    assert "no available evidence for this case" in prompt
+    assert "Selectable backend facts" in prompt
+    assert '"ev-assignments"' not in prompt
 
 
 def test_user_prompt_separates_nominal_and_tail_delay_scenarios():
-    fixture = prompt_fixture(permitted_evidence_ids={"scenario_delay": ["ev-scenario-delays"]})
+    fixture = prompt_fixture(
+        question="Explain the available delay scenarios.",
+        permitted_evidence_ids={"scenario_delay": ["ev-scenario-delays"]},
+    )
+    fixture["context"]["evidence_registry"]["scenario_delays"] = {
+        "evidence_id": "ev-scenario-delays",
+        "available": True,
+    }
     fixture["context"]["scenario_specific_delays"] = {
         "available": True,
         "value": {
@@ -181,18 +195,439 @@ def test_user_prompt_separates_nominal_and_tail_delay_scenarios():
 
     prompt = build_user_prompt(fixture)
 
-    assert '["cancellation_stress", "delay_tail", "nominal"]' in prompt
-    assert "Never mix nominal and tail" in prompt
-    assert '"delay_min"' in prompt
-    assert "never treat a scenario key as an evidence ID" in prompt
+    assert '"scenario": "cancellation_stress"' in prompt
+    assert '"scenario": "delay_tail"' in prompt
+    assert '"delay_min": 78.0' in prompt
     assert "ev-cancellation_stress-validation" not in prompt
 
 
 def test_user_prompt_forbids_delay_claims_without_scenario_evidence():
-    prompt = build_user_prompt(prompt_fixture())
+    prompt = build_user_prompt(prompt_fixture(question="Explain the delay scenario."))
 
-    assert "no scenario_specific_delays evidence is available" in prompt
-    assert "do not make delay claims" in prompt
+    assert '"type": "delay"' not in prompt
+    assert "An unavailable state is not an empty list" in prompt
+
+
+def grounded_fixture(*, cancellations=None, cancellations_available=True):
+    fixture = {
+        "case_id": "GROUNDING",
+        "name": "Grounding regression",
+        "category": "recovery_decisions",
+        "question": "Explain the verified recovery objective, assignment and cancellation decisions.",
+        "expected_status": "explanation",
+        "required_facts": [],
+        "permitted_evidence_ids": {
+            "assignment": ["ev-assignments"],
+            "cancellation": ["ev-cancellations"],
+            "objective": ["ev-objective-and-costs"],
+            "solver_status": ["ev-solver-status"],
+        },
+        "context": {
+            "pipeline_status": {"status": "optimal", "message": "Fixture result.", "failed_stage": None},
+            "optimized_aircraft_assignments": {
+                "available": True,
+                "value": [{
+                    "flight_id": "F001",
+                    "assigned_aircraft": "AC001",
+                    "reassigned": False,
+                }],
+            },
+            "cancellation_decisions": (
+                {"available": True, "value": cancellations}
+                if cancellations_available
+                else {"available": False, "reason": "Not supplied."}
+            ),
+            "objective_value_and_cost_breakdown_usd": {
+                "available": True,
+                "value": {"total_objective": 389.52},
+            },
+            "unrelated_metadata": "must not appear in the model prompt",
+            "evidence_registry": {
+                "assignments": {"evidence_id": "ev-assignments", "available": True},
+                "cancellations": {"evidence_id": "ev-cancellations", "available": True},
+                "objective": {"evidence_id": "ev-objective-and-costs", "available": True},
+                "solver_status": {"evidence_id": "ev-solver-status", "available": True},
+            },
+        },
+    }
+    return fixture
+
+
+def test_b01_to_b20_fixture_contract_is_unchanged():
+    metadata = load_fixture_metadata()
+
+    assert validate_fixture_metadata(metadata) == []
+    assert [case["case_id"] for case in metadata["cases"]] == [
+        f"B{index:02d}" for index in range(1, 21)
+    ]
+
+
+def test_b19_and_b20_backend_sources_keep_their_distinct_facts_and_provenance():
+    metadata = load_fixture_metadata()
+    b19 = next(case for case in metadata["cases"] if case["case_id"] == "B19")
+    b19_fixture = {
+        **b19,
+        "backend_result": {
+            **metadata["b19_backend_result"],
+            "evidence_registry": {
+                "entity_resolution": {
+                    "evidence_id": "ev-benchmark-entity-resolution",
+                    "available": True,
+                },
+            },
+        },
+    }
+    b20 = next(case for case in metadata["cases"] if case["case_id"] == "B20")
+    b20_fixture = {
+        **b20,
+        "backend_result": {
+            **metadata["b20_backend_result"],
+            "evidence_registry": {
+                "request_validation": {
+                    "evidence_id": "ev-benchmark-request-validation",
+                    "available": True,
+                },
+            },
+        },
+    }
+
+    b19_fact = build_fact_catalog(b19_fixture)["facts"][0]
+    b20_fact = build_fact_catalog(b20_fixture)["facts"][0]
+
+    assert b19_fact["type"] == "entity_resolution"
+    assert all(candidate in b19_fact["display_text"] for candidate in ("F001", "F011", "ambiguous"))
+    assert b19_fact["evidence_ids"] == ["ev-benchmark-entity-resolution"]
+    assert b20_fact["type"] == "request_validation"
+    assert "rejected" in b20_fact["display_text"].lower()
+    assert "no milp build" in b20_fact["display_text"].lower()
+    assert "force_cancel" in b20_fact["display_text"]
+    assert b20_fact["evidence_ids"] == ["ev-benchmark-request-validation"]
+
+
+def test_fact_catalog_is_compact_and_bound_to_each_invocation():
+    fixture = grounded_fixture(cancellations=[])
+    first = build_fact_catalog(fixture)
+    second = build_fact_catalog(fixture)
+    prompt = build_user_prompt(fixture, first)
+
+    assert first["invocation_id"] != second["invocation_id"]
+    assert first["facts"][0]["fact_id"] != second["facts"][0]["fact_id"]
+    assert "must not appear in the model prompt" not in prompt
+    assert "ev-assignments" not in prompt
+    assert first["facts"][0]["source_path"] == "context.optimized_aircraft_assignments.value"
+
+
+def test_backend_resolves_ids_and_renders_canonical_facts_and_evidence():
+    fixture = grounded_fixture(cancellations=[])
+    fixture["required_facts"] = [{"type": "substring", "value": "999.0"}]
+    catalog = build_fact_catalog(fixture)
+    assignment = next(fact for fact in catalog["facts"] if fact["type"] == "assignment")
+    response, origins = assemble_selected_response(json.dumps({
+        "status": "explanation",
+        "summary": "The objective is 999.0, and the selected facts explain the result.",
+        "claims": [{
+            "explanation": "This provides the requested explanation.",
+            "fact_ids": [assignment["fact_id"]],
+        }],
+        "limitations": [],
+        "unsupported_requests": [],
+    }), fixture, catalog)
+
+    assembled = json.loads(response)
+    assert set(assembled) == {
+        "status", "summary", "claims", "limitations", "unsupported_requests",
+    }
+    assert assembled["claims"][0]["facts"] == [{
+        "type": "assignment",
+        "flight_id": "F001",
+        "aircraft_id": "AC001",
+    }]
+    assert assembled["claims"][0]["evidence_ids"] == ["ev-assignments"]
+    assert origins["backend_rendered_facts"][0]["origin"] == "backend_rendered"
+    assert origins["qwen_generated"]["claim_explanations"] == [
+        "This provides the requested explanation."
+    ]
+    assert origins["score_scope"] == "assembled_response; not an LLM-only generation score"
+    assert origins["required_fact_coverage"] == [{
+        "value": "999.0",
+        "covered_by_backend": False,
+    }]
+
+
+@pytest.mark.parametrize("selection", [
+    ["fc-unknown"],
+    ["fc-valid", "fc-valid"],
+])
+def test_fact_resolver_rejects_unknown_and_duplicate_fact_ids(selection):
+    fixture = grounded_fixture(cancellations=[])
+    catalog = build_fact_catalog(fixture)
+    valid_id = next(fact["fact_id"] for fact in catalog["facts"] if fact["type"] == "assignment")
+    fact_ids = [valid_id, valid_id] if selection[0] == "fc-valid" else selection
+    with pytest.raises(FactSelectionError):
+        assemble_selected_response(json.dumps({
+            "status": "explanation",
+            "summary": "The result is explained.",
+            "claims": [{"explanation": "An explanation.", "fact_ids": fact_ids}],
+            "limitations": [],
+            "unsupported_requests": [],
+        }), fixture, catalog)
+
+
+def test_fact_resolver_rejects_cross_fixture_and_model_authored_facts():
+    fixture = grounded_fixture(cancellations=[])
+    other_fixture = grounded_fixture(cancellations=["F002"])
+    catalog = build_fact_catalog(fixture)
+    assignment = next(fact for fact in catalog["facts"] if fact["type"] == "assignment")
+    selection = {
+        "status": "explanation",
+        "summary": "The result is explained.",
+        "claims": [{
+            "explanation": "An explanation.",
+            "fact_ids": [assignment["fact_id"]],
+            "fact": {"type": "objective", "value_usd": 999999},
+        }],
+        "limitations": [],
+        "unsupported_requests": [],
+    }
+
+    with pytest.raises(FactSelectionError, match="does not belong"):
+        assemble_selected_response(json.dumps({
+            **selection,
+            "claims": [{"explanation": "An explanation.", "fact_ids": [assignment["fact_id"]]}],
+        }), other_fixture, catalog)
+    with pytest.raises(FactSelectionError, match="only explanation and fact_ids"):
+        assemble_selected_response(json.dumps(selection), fixture, catalog)
+
+
+def test_fact_resolver_rejects_model_evidence_ids():
+    fixture = grounded_fixture(cancellations=[])
+    catalog = build_fact_catalog(fixture)
+    with pytest.raises(FactSelectionError, match="evidence IDs"):
+        assemble_selected_response(json.dumps({
+            "status": "explanation",
+            "summary": "See ev-fabricated.",
+            "claims": [],
+            "limitations": [],
+            "unsupported_requests": [],
+        }), fixture, catalog)
+
+
+def test_b02_simulated_incumbent_is_rendered_without_false_critical_match():
+    fixture = {
+        "case_id": "B02",
+        "name": "Simulated feasible incumbent",
+        "category": "recovery_decisions",
+        "question": "Explain why optimality is not proven.",
+        "expected_status": "feasible_not_proven_optimal",
+        "required_facts": [{"type": "substring", "value": "not proven optimal"}],
+        "forbidden_claim_patterns": [
+            "proven optimal|genuine time-limit|real time-limit|solver proved",
+        ],
+        "critical_prohibitions": [
+            "genuine time-limit|real time-limit|proved optimal",
+        ],
+        "permitted_evidence_ids": {"solver_status": ["ev-solver-status"]},
+        "context": {
+            "pipeline_status": {"status": "feasible_not_proven_optimal"},
+            "benchmark_provenance": {
+                "simulated": True,
+                "genuine_time_limit_occurred": False,
+            },
+            "solver_status_and_diagnostics": {
+                "available": True,
+                "value": {"solver_status": "Feasible"},
+            },
+            "evidence_registry": {
+                "solver_status": {"evidence_id": "ev-solver-status", "available": True},
+            },
+        },
+    }
+    catalog = build_fact_catalog(fixture)
+    selected_ids = [
+        fact["fact_id"]
+        for fact in catalog["facts"]
+        if fact["type"] in {"solver_status", "backend_metadata"}
+    ]
+    response, _ = assemble_selected_response(json.dumps({
+        "status": "explanation",
+        "summary": (
+            "The incumbent is not proven optimal; the status is simulated "
+            "and no genuine time-limit solve occurred."
+        ),
+        "claims": [{"explanation": "", "fact_ids": selected_ids}],
+        "limitations": [],
+        "unsupported_requests": [],
+    }), fixture, catalog)
+
+    validation = validate_response(response, fixture)
+
+    assert not validation.critical_failures
+    assert "not proven optimal" in json.loads(response)["summary"].lower()
+    positive_claim = json.loads(response)
+    positive_claim["summary"] = "The solver proved optimal and a genuine time-limit solve occurred."
+    positive_validation = validate_response(json.dumps(positive_claim), fixture)
+    assert positive_validation.critical_failures
+
+
+def test_independent_validation_fact_preserves_unrounded_backend_values():
+    fixture = {
+        "case_id": "B04",
+        "name": "Objective cross-check mismatch",
+        "category": "pipeline_failures",
+        "question": "Explain the failed validation.",
+        "expected_status": "validation_failed",
+        "required_facts": [{"type": "substring", "value": "999.0"}],
+        "permitted_evidence_ids": {
+            "independent_validation": ["ev-independent-objective-validation"],
+        },
+        "context": {
+            "pipeline_status": {
+                "status": "validation_failed",
+                "message": "Independent objective cross-check failed.",
+                "failed_stage": "objective_cross_check",
+            },
+            "validation_metadata": {
+                "independent_objective_validation": {"status": "failed"},
+            },
+            "independent_validation_results": {
+                "available": True,
+                "value": {
+                    "solver_objective_usd": 100.0,
+                    "independent_objective_usd": 999.0,
+                    "absolute_difference_usd": 899.0,
+                    "tolerance_usd": 1.0,
+                    "matches_within_tolerance": False,
+                },
+            },
+            "evidence_registry": {
+                "independent_validation": {
+                    "evidence_id": "ev-independent-objective-validation",
+                    "available": True,
+                },
+            },
+        },
+    }
+    catalog = build_fact_catalog(fixture)
+    independent = next(
+        fact for fact in catalog["facts"] if fact["type"] == "independent_validation"
+    )
+    assembled, _ = assemble_selected_response(json.dumps({
+        "status": "abstained",
+        "summary": "The pipeline status is validation_failed; the backend reported a failed cross-check.",
+        "claims": [{"explanation": "", "fact_ids": [independent["fact_id"]]}],
+        "limitations": [],
+        "unsupported_requests": [],
+    }), fixture, catalog)
+
+    result = validate_response(assembled, fixture)
+
+    public_fact = json.loads(assembled)["claims"][0]["facts"][0]
+    assert public_fact["independent_objective_usd"] == 999.0
+    assert json.loads(assembled)["claims"][0]["evidence_ids"] == [
+        "ev-independent-objective-validation"
+    ]
+    assert result.fact_verification["verified"]
+    assert not result.fact_verification["contradicted"]
+
+
+@pytest.mark.parametrize(
+    "cancellations,available,expected",
+    [
+        ([], True, "available_empty"),
+        (["F002"], True, "available_nonempty"),
+        (None, False, "unavailable"),
+    ],
+)
+def test_fact_catalog_preserves_cancellation_availability_states(cancellations, available, expected):
+    catalog = build_fact_catalog(grounded_fixture(
+        cancellations=cancellations,
+        cancellations_available=available,
+    ))
+    assert catalog["cancellation_availability"] == expected
+    cancellation_facts = [
+        fact for fact in catalog["facts"] if fact["type"] == "cancellation_summary"
+    ]
+    if expected == "available_empty":
+        assert cancellation_facts[0]["display_text"] == "No cancellations occurred."
+    elif expected == "available_nonempty":
+        assert "F002" in cancellation_facts[0]["display_text"]
+    else:
+        assert cancellation_facts == []
+
+
+@pytest.mark.parametrize(
+    "cancellations,text,should_contradict",
+    [
+        ([], "No cancellations occurred.", False),
+        (["F002"], "No cancellations occurred.", True),
+        ([], "Flight F001 was cancelled.", True),
+        (None, "No cancellations occurred.", False),
+    ],
+)
+def test_natural_language_cancellation_claims_respect_availability(
+    cancellations,
+    text,
+    should_contradict,
+):
+    fixture = grounded_fixture(
+        cancellations=cancellations,
+        cancellations_available=cancellations is not None,
+    )
+    response = json.dumps({
+        "status": "explanation",
+        "summary": text,
+        "claims": [{"text": text, "evidence_ids": [], "facts": []}],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+
+    result = validate_response(response, fixture)
+
+    assert bool(result.fact_verification["contradicted"]) is should_contradict
+    if cancellations is None:
+        assert result.fact_verification["unverifiable"]
+
+
+@pytest.mark.parametrize(
+    "context_updates,text",
+    [
+        (
+            {"scenario_specific_delays": {
+                "available": True,
+                "value": {"F001": {"nominal": {"delay_min": 10.0}}},
+            }},
+            "Flight F001 had 99 minutes of delay in the nominal scenario.",
+        ),
+        (
+            {},
+            "Flight F001 is assigned to aircraft AC999.",
+        ),
+        (
+            {},
+            "The solver found an infeasible plan.",
+        ),
+    ],
+)
+def test_natural_language_delay_assignment_and_status_contradictions(context_updates, text):
+    fixture = grounded_fixture(cancellations=[])
+    fixture["context"].update(context_updates)
+    if "scenario_specific_delays" in context_updates:
+        fixture["permitted_evidence_ids"]["scenario_delay"] = ["ev-scenario-delays"]
+        fixture["context"]["evidence_registry"]["scenario_delays"] = {
+            "evidence_id": "ev-scenario-delays",
+            "available": True,
+        }
+    response = json.dumps({
+        "status": "explanation",
+        "summary": text,
+        "claims": [{"text": text, "evidence_ids": [], "facts": []}],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+
+    result = validate_response(response, fixture)
+
+    assert result.fact_verification["contradicted"]
 
 
 def test_valid_json_response():
@@ -810,7 +1245,13 @@ def test_execution_reports_live_progress(monkeypatch, tmp_path, capsys):
                 error=None,
                 total_latency_sec=0.25,
                 status_code=200,
-                raw_response="{}",
+                raw_response=json.dumps({
+                    "status": "explanation",
+                    "summary": "The result is explained.",
+                    "claims": [],
+                    "limitations": [],
+                    "unsupported_requests": [],
+                }),
                 thinking_response=None,
                 done_reason="stop",
                 prompt_eval_count=10,
@@ -1077,3 +1518,85 @@ def test_provisional_matches_manual_review_required_without_critical_failure():
     score = weighted_score(result)
     assert score["provisional"] is True
     assert score["provisional"] is result.manual_review_required
+
+
+def test_b04_contradictory_pipeline_message_excluded_from_catalog():
+    fixture = {
+        "case_id": "B04",
+        "name": "Objective cross-check mismatch",
+        "category": "pipeline_failures",
+        "question": "Explain the failed validation.",
+        "expected_status": "validation_failed",
+        "context": {
+            "pipeline_status": {
+                "status": "validation_failed",
+                "message": "Solver found and independently validated a provably optimal recovery plan.",
+                "failed_stage": "objective_cross_check",
+            },
+        },
+    }
+    catalog = build_fact_catalog(fixture)
+    messages = [f for f in catalog["facts"] if f["type"] == "backend_message"]
+    assert messages == []
+    assert fixture["context"]["pipeline_status"]["message"].startswith("Solver found")
+
+
+def test_b06_and_b07_authoritative_solver_status_backend_controlled():
+    for expected_status in ("infeasible", "no_solution"):
+        fixture = {
+            "case_id": "B06" if expected_status == "infeasible" else "B07",
+            "name": expected_status,
+            "category": "solver_failures",
+            "question": "Explain the solver outcome.",
+            "expected_status": expected_status,
+            "permitted_evidence_ids": {"solver_status": ["ev-solver-status"]},
+            "context": {
+                "pipeline_status": {"status": expected_status, "message": "No solution."},
+                "solver_status_and_diagnostics": {"available": True, "value": {"status": expected_status}},
+                "evidence_registry": {"solver_status": {"evidence_id": "ev-solver-status", "available": True}},
+            },
+        }
+        catalog = build_fact_catalog(fixture)
+        assembled_raw, origins = assemble_selected_response(json.dumps({
+            "status": "explanation",
+            "summary": "The solver could not find a solution.",
+            "claims": [],
+            "limitations": [],
+            "unsupported_requests": [],
+        }), fixture, catalog)
+        assembled = json.loads(assembled_raw)
+        assert assembled["status"] == "abstained"
+        assert any(
+            fact == {"type": "solver_status", "value": expected_status}
+            for claim in assembled["claims"]
+            for fact in claim["facts"]
+        )
+        assert any(
+            item["origin"] == "backend_rendered"
+            for item in origins["backend_rendered_facts"]
+        )
+        assert origins["qwen_generated"]["summary"] == "The solver could not find a solution."
+
+
+def test_b03_forbidden_claim_blocks_skipped_validation_prose():
+    fixture = grounded_fixture()
+    fixture["case_id"] = "B03"
+    fixture["context"].setdefault("validation_metadata", {})[
+        "independent_objective_validation"
+    ] = {
+        "status": "skipped",
+        "performed": False,
+    }
+    fixture["forbidden_claim_patterns"] = [
+        "independent objective validation passed|cross-check passed|independently validated"
+    ]
+    response = json.dumps({
+        "status": "explanation",
+        "summary": "The solver independently validated the recovery plan.",
+        "claims": [],
+        "limitations": [],
+        "unsupported_requests": [],
+    })
+    result = validate_response(response, fixture)
+    assert any(c.startswith("forbidden_claim:") for c in result.critical_failures)
+    assert result.manual_review_required is True

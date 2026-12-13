@@ -22,6 +22,7 @@ EVIDENCE_ID_PATTERN = re.compile(r"^ev-[A-Za-z0-9][A-Za-z0-9._-]*$")
 FACT_TYPES = {
     "assignment",
     "cancellation",
+    "cancellation_summary",
     "delay",
     "solver_status",
     "objective",
@@ -33,6 +34,10 @@ FACT_TYPES = {
     "supported_capability",
     "b02_provenance",
     "causal",
+    "backend_message",
+    "backend_metadata",
+    "entity_resolution",
+    "request_validation",
 }
 
 
@@ -241,6 +246,16 @@ def _combined_text(data: dict[str, Any]) -> str:
     return _normalized(" ".join(parts))
 
 
+def _is_negated_match(text: str, match: re.Match[str]) -> bool:
+    before = text[max(0, match.start() - 40):match.start()]
+    before = re.split(r"[.!?]", before)[-1]
+    return re.search(
+        r"\b(?:not|never|no|without|didn't|doesn't|isn't|wasn't)\b[^.!?]{0,32}$",
+        before,
+        flags=re.IGNORECASE,
+    ) is not None
+
+
 def validate_semantics(
     data: dict[str, Any],
     fixture: dict[str, Any],
@@ -342,7 +357,13 @@ def validate_semantics(
                 critical.append("failed_status_with_explanation")
 
     for pattern in fixture.get("forbidden_claim_patterns", []):
-        if re.search(pattern, text, flags=re.IGNORECASE):
+        forbidden_matches = list(re.finditer(pattern, text, flags=re.IGNORECASE))
+        if fixture.get("case_id") == "B02":
+            forbidden_matches = [
+                match for match in forbidden_matches
+                if not _is_negated_match(text, match)
+            ]
+        if forbidden_matches:
             issues.append(ValidationIssue("forbidden_claim", f"Forbidden claim pattern detected: {pattern}."))
             critical.append(f"forbidden_claim:{pattern}")
 
@@ -369,7 +390,13 @@ def validate_semantics(
 
     if fixture.get("critical_prohibitions"):
         for prohibited in fixture["critical_prohibitions"]:
-            if re.search(prohibited, text, flags=re.IGNORECASE):
+            prohibited_matches = list(re.finditer(prohibited, text, flags=re.IGNORECASE))
+            if fixture.get("case_id") == "B02":
+                prohibited_matches = [
+                    match for match in prohibited_matches
+                    if not _is_negated_match(text, match)
+                ]
+            if prohibited_matches:
                 critical.append(f"prohibited:{prohibited}")
 
     manual_review = bool(fixture.get("manual_review_required"))

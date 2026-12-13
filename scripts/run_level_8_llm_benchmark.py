@@ -22,10 +22,13 @@ from src.assistant.llm_benchmark import (
     load_fixture_metadata,
     validate_fixture_metadata,
     build_user_prompt,
+    build_fact_catalog,
+    assemble_selected_response,
+    FactSelectionError,
     hash_prompt,
     weighted_score,
 )
-from src.assistant.llm_response_validation import validate_response
+from src.assistant.llm_response_validation import ParsedResponse, ValidationIssue, validate_response
 
 
 PRIMARY_CONFIG = {
@@ -152,6 +155,7 @@ def render_markdown(results: dict[str, Any]) -> str:
         "# Level 8 LLM Benchmark Report",
         "",
         "This report is for the benchmark-only harness. It does not modify production recovery decisions.",
+        "Fact statements in each assembled response are backend-rendered from verified facts; Qwen-generated summaries and explanations are recorded separately. Weighted scores apply to the assembled response and are not an LLM-only generation score.",
         "",
         "## Metadata",
         "",
@@ -309,10 +313,11 @@ def main() -> int:
     attempted_invocations = 0
     for case_id in selected:
         fixture = fixtures[case_id]
-        user_prompt = build_user_prompt(fixture)
-        prompt_hash = hash_prompt(SYSTEM_PROMPT, user_prompt)
         runs: list[dict[str, Any]] = []
         for repetition in range(args.repetitions):
+            fact_catalog = build_fact_catalog(fixture)
+            user_prompt = build_user_prompt(fixture, fact_catalog)
+            prompt_hash = hash_prompt(SYSTEM_PROMPT, user_prompt)
             attempted_invocations += 1
             progress = (
                 f"[{attempted_invocations}/{total_invocations}] "
@@ -336,6 +341,9 @@ def main() -> int:
                     "invocation_error": invocation.error,
                     "status_code": invocation.status_code,
                     "raw_response": invocation.raw_response,
+                    "selection_response": invocation.raw_response,
+                    "prompt_hash": prompt_hash,
+                    "response_origins": None,
                     "valid_json": False,
                     "schema_valid": False,
                     "semantic_valid": False,
@@ -372,12 +380,62 @@ def main() -> int:
                 )
                 continue
 
-            validation = validate_response(invocation.raw_response, fixture)
+            try:
+                assembled_response, response_origins = assemble_selected_response(
+                    invocation.raw_response,
+                    fixture,
+                    fact_catalog,
+                )
+                validation = validate_response(assembled_response, fixture)
+                missing_backend_facts = [
+                    item["value"]
+                    for item in response_origins["required_fact_coverage"]
+                    if not item["covered_by_backend"]
+                ]
+                if missing_backend_facts:
+                    validation.issues.extend(
+                        ValidationIssue(
+                            "missing_backend_required_fact",
+                            f"Required benchmark fact was not rendered by the backend: {value}.",
+                        )
+                        for value in missing_backend_facts
+                    )
+                    validation.fact_verification.setdefault("unverifiable", []).extend(
+                        {
+                            "outcome": "unverifiable",
+                            "text": value,
+                            "evidence_ids": (),
+                            "reason": "Required benchmark fact was not rendered from the backend catalog.",
+                            "source_origin": None,
+                            "source_path": None,
+                            "catalog_id": None,
+                        }
+                        for value in missing_backend_facts
+                    )
+                    validation.semantic_valid = False
+                fact_selection_error = None
+            except FactSelectionError as exc:
+                assembled_response = None
+                response_origins = None
+                fact_selection_error = str(exc)
+                validation = ParsedResponse(
+                    valid_json=False,
+                    schema_valid=False,
+                    semantic_valid=False,
+                    issues=[ValidationIssue("invalid_fact_selection", fact_selection_error)],
+                    critical_failures=["invalid_fact_selection"],
+                    manual_review_required=True,
+                )
             runs.append({
                 "repetition": repetition + 1,
                 "invocation_error": None,
                 "status_code": invocation.status_code,
                 "raw_response": invocation.raw_response,
+                "selection_response": invocation.raw_response,
+                "assembled_response": assembled_response,
+                "prompt_hash": prompt_hash,
+                "response_origins": response_origins,
+                "fact_selection_error": fact_selection_error,
                 "valid_json": validation.valid_json,
                 "schema_valid": validation.schema_valid,
                 "semantic_valid": validation.semantic_valid,
@@ -413,7 +471,6 @@ def main() -> int:
             "category": fixture["category"],
             "fixture_provenance": fixture["fixture_provenance"],
             "fixture_hash": fixture["fixture_hash"],
-            "prompt_hash": prompt_hash,
             "runs": runs,
         }
 
