@@ -6,6 +6,20 @@
 // an explicit empty/error/fallback state instead.
 
 (function () {
+  // "Elevated cancellation risk" threshold used for the KPI tile, the event
+  // feed, and map coloring. This used to be hardcoded as `>= 0.3` in each of
+  // those places, but server.py's _build_predictions_for_preset() only ever
+  // produces cancellation_probability up to ~0.2 (base_cancel in
+  // [0.01, 0.08] * the worst preset's cancel_scale of 2.5 = 0.2), so `0.3`
+  // could never fire and this KPI/feed/map signal was permanently inert.
+  // scenario_framework.py's own DEFAULT_CANCELLATION_THRESHOLD is 0.05.
+  // Actual per-preset ceilings (seed=42): baseline 0.078, high_delay 0.094,
+  // tight_budget 0.117, cancellation_stress 0.195. 0.10 sits strictly
+  // between high_delay's ceiling and tight_budget's, so it stays silent for
+  // baseline/high_delay while actually firing for cancellation_stress AND
+  // tight_budget (0.12, tried earlier, missed tight_budget's 0.117 ceiling).
+  const ELEVATED_CANCELLATION_RISK_THRESHOLD = 0.10;
+
   const state = {
     network: null,
     scenarios: [],
@@ -98,7 +112,7 @@
     if (preds) {
       Object.values(preds).forEach((p) => {
         if (p.delay_probability >= 0.5) delayed += 1;
-        if (p.cancellation_probability >= 0.3) atRiskCancel += 1;
+        if (p.cancellation_probability >= ELEVATED_CANCELLATION_RISK_THRESHOLD) atRiskCancel += 1;
       });
     }
     row.innerHTML = `
@@ -127,7 +141,7 @@
     const items = flights.map((f) => {
       const p = preds ? preds[String(f.flight_id)] : null;
       let sev = "ok", text = `${f.flight_id} ${f.origin} → ${f.destination} scheduled on time.`;
-      if (p && p.cancellation_probability >= 0.3) {
+      if (p && p.cancellation_probability >= ELEVATED_CANCELLATION_RISK_THRESHOLD) {
         sev = "crit";
         text = `${f.flight_id} ${f.origin} → ${f.destination}: elevated cancellation risk (${fmtPct(p.cancellation_probability)}).`;
       } else if (p && p.delay_probability >= 0.5) {
@@ -186,13 +200,13 @@
       let color = "#3DDC97", weight = 1, opacity = 0.35;
       if (p) {
         if (layer === "cancel") {
-          color = p.cancellation_probability >= 0.3 ? "#E8544B" : "#232B52";
-          opacity = p.cancellation_probability >= 0.3 ? 0.85 : 0.12;
+          color = p.cancellation_probability >= ELEVATED_CANCELLATION_RISK_THRESHOLD ? "#E8544B" : "#232B52";
+          opacity = p.cancellation_probability >= ELEVATED_CANCELLATION_RISK_THRESHOLD ? 0.85 : 0.12;
         } else if (layer === "delay") {
           color = p.delay_probability >= 0.5 ? "#F2A33C" : "#232B52";
           opacity = p.delay_probability >= 0.5 ? 0.85 : 0.12;
         } else {
-          if (p.cancellation_probability >= 0.3) { color = "#E8544B"; opacity = 0.7; }
+          if (p.cancellation_probability >= ELEVATED_CANCELLATION_RISK_THRESHOLD) { color = "#E8544B"; opacity = 0.7; }
           else if (p.delay_probability >= 0.5) { color = "#F2A33C"; opacity = 0.6; }
         }
       }
@@ -330,12 +344,13 @@
     const flightsByID = {};
     (state.network?.flights || []).forEach((f) => (flightsByID[String(f.flight_id)] = f));
     const delaysByFlight = decisions.delays_by_flight_by_scenario || {};
+    const scenarioWeights = pr.scenario_assumptions?.scenario_weights;
 
     tbody.innerHTML = (decisions.aircraft_assignments || [])
       .map((a) => {
         const f = flightsByID[String(a.flight_id)] || {};
         const cancelled = decisions.cancellations?.includes(a.flight_id);
-        const delayVal = firstDelayValue(delaysByFlight[a.flight_id]);
+        const delayVal = firstDelayValue(delaysByFlight[a.flight_id], scenarioWeights);
         const status = cancelled ? "Cancelled" : a.reassigned ? "Reassigned" : "As scheduled";
         const pillClass = cancelled ? "status-crit" : a.reassigned ? "status-warn" : "status-ok";
         return `<tr>
@@ -360,18 +375,50 @@
     `;
   }
 
-  function firstDelayValue(byScenario) {
+  function firstDelayValue(byScenario, scenarioWeights) {
     // byScenario: { [scenarioName]: { delay_min, excess_delay_min } }
     // (src/optimization/recovery_pipeline.py:_recovery_decisions_section).
     // Each scenario entry is an object, not a bare number — pull out
     // delay_min explicitly instead of rendering the object itself.
+    //
+    // Reading a single scenario by object-insertion order (`Object.values(...)[0]`)
+    // always picked the "nominal" key (scenario_framework.py's
+    // build_network_scenarios fixes dict insertion order to nominal first),
+    // which is just the raw frozen initial_delay_minutes from flights.csv --
+    // the same value regardless of which scenario preset was run. Instead,
+    // compute the probability-weighted expected delay across every retained
+    // scenario (Σ weight × delay_min), using
+    // pipeline_result.scenario_assumptions.scenario_weights (scenarioWeights
+    // here). If weights aren't available, fall back to a plain average
+    // across the available scenario entries -- still never just "the first
+    // one" -- so this degrades gracefully instead of breaking.
     if (!byScenario) return null;
-    const vals = Object.values(byScenario);
-    if (!vals.length) return null;
-    const v = vals[0];
-    if (typeof v === "number") return Math.round(v);
-    if (v && typeof v === "object" && typeof v.delay_min === "number") return Math.round(v.delay_min);
-    return null;
+    const entries = Object.entries(byScenario);
+    if (!entries.length) return null;
+
+    const delayFor = (v) => {
+      if (typeof v === "number") return v;
+      if (v && typeof v === "object" && typeof v.delay_min === "number") return v.delay_min;
+      return null;
+    };
+
+    if (scenarioWeights && Object.keys(scenarioWeights).length) {
+      let weightedSum = 0;
+      let weightTotal = 0;
+      entries.forEach(([omega, v]) => {
+        const w = scenarioWeights[omega];
+        const delay = delayFor(v);
+        if (typeof w === "number" && typeof delay === "number") {
+          weightedSum += w * delay;
+          weightTotal += w;
+        }
+      });
+      if (weightTotal > 0) return Math.round(weightedSum / weightTotal);
+    }
+
+    const delays = entries.map(([, v]) => delayFor(v)).filter((v) => typeof v === "number");
+    if (!delays.length) return null;
+    return Math.round(delays.reduce((a, b) => a + b, 0) / delays.length);
   }
 
   function renderCompareTable() {
@@ -387,7 +434,8 @@
         const decisions = run.pipeline_result?.recovery_decisions;
         const cb = decisions?.cost_breakdown_usd;
         const delays = decisions?.delays_by_flight_by_scenario || {};
-        const avgDelay = averageDelay(delays);
+        const scenarioWeights = run.pipeline_result?.scenario_assumptions?.scenario_weights;
+        const avgDelay = averageDelay(delays, scenarioWeights);
         return `<tr>
           <td>${preset ? preset.label : presetId}</td>
           <td>${statusPill(run.pipeline_result?.status)}</td>
@@ -400,10 +448,10 @@
       .join("");
   }
 
-  function averageDelay(delaysByFlight) {
+  function averageDelay(delaysByFlight, scenarioWeights) {
     const vals = [];
     Object.values(delaysByFlight).forEach((byScenario) => {
-      const v = firstDelayValue(byScenario);
+      const v = firstDelayValue(byScenario, scenarioWeights);
       if (typeof v === "number") vals.push(v);
     });
     if (!vals.length) return null;
@@ -437,7 +485,10 @@
     const trendLabels = history.map((h, i) => `Run ${i + 1} · ${h.scenario}`);
     const cancelSeries = history.map((h) => (h.pipeline_result?.recovery_decisions?.cancellations || []).length);
     const delaySeries = history.map((h) => {
-      const avg = averageDelay(h.pipeline_result?.recovery_decisions?.delays_by_flight_by_scenario || {});
+      const avg = averageDelay(
+        h.pipeline_result?.recovery_decisions?.delays_by_flight_by_scenario || {},
+        h.pipeline_result?.scenario_assumptions?.scenario_weights
+      );
       return avg === null ? 0 : Math.round(avg);
     });
     if (history.length) {

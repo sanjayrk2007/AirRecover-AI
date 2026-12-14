@@ -206,3 +206,33 @@ def test_recovery_run_baseline_succeeds_with_valid_network_assignments() -> None
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ---------------------------------------------------------------------------
+# Regression test backing the frontend's `ELEVATED_CANCELLATION_RISK_THRESHOLD`
+# (frontend/app.js, bug #9): confirms the ~0.2 cancellation_probability
+# ceiling that justifies that constant's value, across every scenario preset,
+# so the frontend's threshold and this backend ceiling don't silently drift
+# apart in the future.
+# ---------------------------------------------------------------------------
+
+def test_predicted_cancellation_probability_never_reaches_hardcoded_frontend_threshold() -> None:
+    """Across every scenario preset (including the worst, `cancellation_stress`),
+    `_build_predictions_for_preset` must never produce a `cancellation_probability`
+    at or above the old, dead frontend threshold of 0.3 -- confirming why that
+    value could never fire and must be replaced by a lower, reachable one."""
+    for preset_id in ("baseline", "high_delay", "cancellation_stress", "tight_budget"):
+        preds_df = _build_predictions_for_preset(preset_id)
+        max_cancel_prob = float(preds_df["cancellation_probability"].max())
+        assert max_cancel_prob < 0.3, (
+            f"preset {preset_id!r}: cancellation_probability reached {max_cancel_prob}, "
+            "which would make the old frontend threshold (>= 0.3) reachable again"
+        )
+    # The frontend's threshold (0.10) must actually differentiate presets:
+    # cancellation_stress AND tight_budget should clear it (so their KPI /
+    # event feed / map layer can light up), while baseline and high_delay
+    # should not (so the signal isn't just permanently on either).
+    assert float(_build_predictions_for_preset("cancellation_stress")["cancellation_probability"].max()) > 0.10
+    assert float(_build_predictions_for_preset("tight_budget")["cancellation_probability"].max()) > 0.10
+    assert float(_build_predictions_for_preset("baseline")["cancellation_probability"].max()) < 0.10
+    assert float(_build_predictions_for_preset("high_delay")["cancellation_probability"].max()) < 0.10

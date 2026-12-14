@@ -168,4 +168,107 @@ check("independent validation status comes from validation_metadata.independent_
   );
 });
 
+// ---------------------------------------------------------------------
+// Fix #8: firstDelayValue()/averageDelay() must compute the
+// probability-weighted expected delay across every retained scenario
+// (Σ weight × delay_min), using pipeline_result.scenario_assumptions
+// .scenario_weights -- not `Object.values(byScenario)[0]`, which always
+// picked the "nominal" key (fixed first by scenario_framework.py's dict
+// insertion order) and so never varied across scenario presets.
+// ---------------------------------------------------------------------
+check("firstDelayValue computes the probability-weighted expected delay across scenarios", () => {
+  const fn = extractFunction("firstDelayValue");
+  const firstDelayValue = eval(`(${fn.replace(/^function firstDelayValue/, "function")})`);
+
+  const byScenario = {
+    nominal: { delay_min: 10, excess_delay_min: 0 },
+    severe: { delay_min: 100, excess_delay_min: 20 },
+  };
+  // Weighted heavily toward "severe": expected delay should sit much
+  // closer to 100 than to the "nominal"-only value of 10.
+  const weighted = firstDelayValue(byScenario, { nominal: 0.1, severe: 0.9 });
+  assert.strictEqual(weighted, 91, "expected 0.1*10 + 0.9*100 = 91, not the nominal-only value (10)");
+
+  // Different weighting must produce a different result for the SAME
+  // byScenario data -- proof the value actually varies with the scenario
+  // preset's weights instead of being pinned to a fixed key.
+  const weightedOther = firstDelayValue(byScenario, { nominal: 0.9, severe: 0.1 });
+  assert.strictEqual(weightedOther, 19, "expected 0.9*10 + 0.1*100 = 19");
+  assert.notStrictEqual(weighted, weightedOther, "changing scenario_weights must change the computed delay");
+
+  // No weights available: must fall back to an average across all
+  // scenario entries, never silently back to "the first one".
+  assert.strictEqual(firstDelayValue(byScenario, undefined), 55, "fallback should average all entries (10, 100) -> 55");
+});
+
+check("averageDelay forwards scenario_weights through to firstDelayValue", () => {
+  const firstDelayFn = extractFunction("firstDelayValue");
+  const avgFn = extractFunction("averageDelay");
+  const averageDelay = eval(`(function () {
+    ${firstDelayFn}
+    ${avgFn}
+    return averageDelay;
+  })()`);
+
+  const delaysByFlight = {
+    F001: { nominal: { delay_min: 0 }, severe: { delay_min: 200 } },
+    F002: { nominal: { delay_min: 0 }, severe: { delay_min: 100 } },
+  };
+  const weights = { nominal: 0.5, severe: 0.5 };
+  // F001 weighted: 0.5*0 + 0.5*200 = 100; F002 weighted: 0.5*0 + 0.5*100 = 50; mean = 75.
+  assert.strictEqual(averageDelay(delaysByFlight, weights), 75);
+});
+
+check("recovery-decisions table and compare/analytics views pass scenario_assumptions.scenario_weights through", () => {
+  assert.ok(
+    code.includes("pr.scenario_assumptions?.scenario_weights") ||
+      code.includes("pr.scenario_assumptions.scenario_weights"),
+    "renderRecoveryView must read pipeline_result.scenario_assumptions.scenario_weights"
+  );
+  const compareCalls = (code.match(/averageDelay\(delays, scenarioWeights\)/g) || []).length;
+  assert.ok(compareCalls >= 1, "renderCompareTable must call averageDelay with the run's scenario_weights");
+  assert.ok(
+    code.includes("h.pipeline_result?.scenario_assumptions?.scenario_weights") ||
+      code.includes("h.pipeline_result.scenario_assumptions.scenario_weights"),
+    "renderAnalytics trend chart must pass the run's scenario_weights to averageDelay"
+  );
+});
+
+// ---------------------------------------------------------------------
+// Fix #9: "elevated cancellation risk" must use one named, reusable
+// constant consistent with scenario_framework.py's
+// DEFAULT_CANCELLATION_THRESHOLD (0.05) and the ~0.2 ceiling that
+// server.py's worst-case preset actually produces -- not a hardcoded
+// `>= 0.3` that can never fire -- defined once and reused everywhere.
+// ---------------------------------------------------------------------
+check("elevated-cancellation-risk threshold is a single named constant, never a bare 0.3", () => {
+  assert.ok(
+    /const\s+ELEVATED_CANCELLATION_RISK_THRESHOLD\s*=\s*0?\.\d+/.test(code),
+    "expected a single named ELEVATED_CANCELLATION_RISK_THRESHOLD constant"
+  );
+  const thresholdMatch = code.match(/const\s+ELEVATED_CANCELLATION_RISK_THRESHOLD\s*=\s*(0?\.\d+)/);
+  const thresholdValue = Number(thresholdMatch[1]);
+  assert.ok(
+    thresholdValue > 0.05 && thresholdValue < 0.3,
+    "threshold must sit above scenario_framework.py's DEFAULT_CANCELLATION_THRESHOLD (0.05) " +
+      "and below the old dead 0.3 value, inside the range server.py's presets can actually reach"
+  );
+
+  // No remaining bare `>= 0.3` cancellation-risk comparisons anywhere.
+  assert.ok(
+    !/cancellation_probability\s*>=\s*0\.3\b/.test(code),
+    "no hardcoded `cancellation_probability >= 0.3` comparison should remain"
+  );
+
+  // Every comparison against cancellation_probability must use the constant.
+  const comparisons = code.match(/cancellation_probability\s*>=\s*[\w.]+/g) || [];
+  assert.ok(comparisons.length >= 3, "expected multiple cancellation_probability comparisons (KPI, feed, map)");
+  comparisons.forEach((cmp) => {
+    assert.ok(
+      cmp.includes("ELEVATED_CANCELLATION_RISK_THRESHOLD"),
+      `comparison "${cmp}" must use the named constant, not a hardcoded number`
+    );
+  });
+});
+
 process.exit(failures === 0 ? 0 : 1);
