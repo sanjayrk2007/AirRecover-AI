@@ -54,6 +54,59 @@ def test_recovery_run_maps_budget_to_budget_usd() -> None:
         server.server_close()
 
 
+def test_recovery_run_explicit_null_budget_falls_back_to_preset_default() -> None:
+    """Regression test: frontend/api.js always sends an explicit `"budget":
+    null` in the request body (never omits the key). `dict.get(key, default)`
+    only falls back to `default` when the key is ABSENT, not when it is
+    present with value None -- so `body.get("budget", preset.get("budget"))`
+    used to silently discard the "tight_budget" preset's own $15,000 budget
+    cap on every real UI-triggered run, making "Constrained Recovery Budget"
+    behave identically to an unconstrained run. An explicit null must be
+    treated the same as an absent key and fall back to the preset default."""
+    server, base_url = _start_test_server()
+    try:
+        req = Request(
+            f"{base_url}/api/recovery/run",
+            data=json.dumps(
+                {"scenario_preset": "tight_budget", "budget": None, "time_limit_sec": 30}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req, timeout=30) as resp:
+            assert resp.status == 200
+            payload = json.loads(resp.read().decode("utf-8"))
+        assert payload["pipeline_result"]["run_metadata"]["budget_usd"] == 15000.0, (
+            "explicit budget:null must fall back to the tight_budget preset's "
+            "own $15,000 default, not silently become unconstrained"
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_recovery_run_explicit_budget_override_still_wins() -> None:
+    """A caller-supplied, non-null budget must still override the preset's
+    own default (the fallback above must not swallow real overrides)."""
+    server, base_url = _start_test_server()
+    try:
+        req = Request(
+            f"{base_url}/api/recovery/run",
+            data=json.dumps(
+                {"scenario_preset": "tight_budget", "budget": 500.0, "time_limit_sec": 30}
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req, timeout=30) as resp:
+            assert resp.status == 200
+            payload = json.loads(resp.read().decode("utf-8"))
+        assert payload["pipeline_result"]["run_metadata"]["budget_usd"] == 500.0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_recovery_run_null_budget_and_unknown_endpoint() -> None:
     """POST /api/recovery/run handles null budget and unknown paths return 404."""
     server, base_url = _start_test_server()

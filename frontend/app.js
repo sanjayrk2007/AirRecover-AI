@@ -70,6 +70,17 @@
       dot.className = "dot ok";
       label.textContent = "connected";
       sub.textContent = `${window.AIRRECOVER_CONFIG.apiBase} · ollama ${h.ollama_enabled ? "on" : "off"}`;
+      // Previously hardcoded as "Qwen3.5-4B" in index.html, never reflecting
+      // the backend's actual configured ollama_model (AIRRECOVER_OLLAMA_MODEL
+      // from /api/health) -- misleading the instant a different model is
+      // configured. Render the real model name, and say plainly when the
+      // service is off instead of naming a model that isn't running.
+      const modelBadge = $("#assistant-model-badge");
+      if (modelBadge) {
+        modelBadge.textContent = h.ollama_enabled
+          ? `${h.ollama_model} · explains validated results only`
+          : "explains validated results only (ollama disabled)";
+      }
     } catch (e) {
       dot.className = "dot bad";
       label.textContent = "unreachable";
@@ -662,9 +673,30 @@
       // Remove the transient "validating" message
       $("#chat-log").lastElementChild?.remove();
       renderEvidence(resp.recovery_context);
-      if (resp.explanation && resp.explanation.text) {
-        appendChat("assistant", `<span class="tag-llm">LLM explanation · backend-validated</span>${escapeHtml(resp.explanation.text)}`);
+      // explain_recovery_result() (src/assistant/recovery_explanation.py) never
+      // returns a top-level "text" field -- its real, validated schema is
+      // {status, summary, claims[], limitations[], unsupported_requests[],
+      // model, latency_sec} (see llm_response_validation.py TOP_LEVEL_KEYS).
+      // Checking resp.explanation.text here always misses, so a real,
+      // successfully-validated explanation used to fall straight through to
+      // the raw-JSON-dump fallback below instead of ever being read.
+      if (resp.explanation && typeof resp.explanation.summary === "string") {
+        const exp = resp.explanation;
+        const claims = (exp.claims || [])
+          .map((c) => `<li>${escapeHtml(c && typeof c.text === "string" ? c.text : JSON.stringify(c))}</li>`)
+          .join("");
+        const limitations = (exp.limitations || []).map((l) => `<li>${escapeHtml(l)}</li>`).join("");
+        const unsupported = (exp.unsupported_requests || []).map((u) => `<li>${escapeHtml(u)}</li>`).join("");
+        appendChat(
+          "assistant",
+          `<span class="tag-llm">LLM explanation · backend-validated</span>${escapeHtml(exp.summary)}` +
+            (claims ? `<ul class="chat-claims">${claims}</ul>` : "") +
+            (limitations ? `<p class="chat-sub">Limitations:</p><ul>${limitations}</ul>` : "") +
+            (unsupported ? `<p class="chat-sub">Not covered:</p><ul>${unsupported}</ul>` : "")
+        );
       } else if (resp.explanation && typeof resp.explanation === "object") {
+        // Defensive fallback only: an explanation object present but not
+        // matching the documented schema above. Never silently drop it.
         appendChat("assistant", `<span class="tag-llm">LLM explanation · backend-validated</span>${escapeHtml(JSON.stringify(resp.explanation))}`);
       } else {
         appendChat(

@@ -271,4 +271,51 @@ check("elevated-cancellation-risk threshold is a single named constant, never a 
   });
 });
 
+// ---------------------------------------------------------------------
+// LLM explanation rendering bug: explain_recovery_result()
+// (src/assistant/recovery_explanation.py) never returns a top-level
+// "text" field -- its real, validated schema is {status, summary,
+// claims[], limitations[], unsupported_requests[], model, latency_sec}
+// (see src/assistant/llm_response_validation.py TOP_LEVEL_KEYS). Checking
+// `resp.explanation.text` always misses, so a real, successfully
+// validated explanation used to fall straight through to a raw
+// JSON.stringify() dump instead of ever being rendered properly.
+// ---------------------------------------------------------------------
+check("assistant explanation rendering reads the real summary/claims schema, not a nonexistent .text field", () => {
+  assert.ok(
+    !/resp\.explanation\.text/.test(code),
+    "must not read resp.explanation.text -- explain_recovery_result() never returns that field"
+  );
+  assert.ok(
+    /typeof resp\.explanation\.summary === "string"/.test(code),
+    "must check resp.explanation.summary (the real field explain_recovery_result() returns)"
+  );
+  assert.ok(
+    /exp\.claims/.test(code) && /exp\.limitations/.test(code) && /exp\.unsupported_requests/.test(code),
+    "must render claims/limitations/unsupported_requests -- the real explanation fields -- not just a summary"
+  );
+});
+
+// ---------------------------------------------------------------------
+// Assistant model badge: was hardcoded "Qwen3.5-4B" in index.html,
+// never reflecting the backend's actual configured ollama_model from
+// /api/health -- misleading the moment a different model is configured.
+// ---------------------------------------------------------------------
+check("assistant model badge is wired to the real ollama_model from /api/health, not hardcoded", () => {
+  const indexHtmlPath = path.join(__dirname, "..", "..", "frontend", "index.html");
+  const indexHtml = fs.readFileSync(indexHtmlPath, "utf8");
+  assert.ok(
+    !/Qwen3\.5-4B/.test(indexHtml),
+    "index.html must not hardcode a specific model name in the assistant badge"
+  );
+  assert.ok(
+    /id="assistant-model-badge"/.test(indexHtml),
+    "index.html must expose an element for app.js to update with the real model name"
+  );
+  assert.ok(
+    /assistant-model-badge/.test(code) && /h\.ollama_model/.test(code),
+    "app.js must set the badge text from the health check's real ollama_model value"
+  );
+});
+
 process.exit(failures === 0 ? 0 : 1);

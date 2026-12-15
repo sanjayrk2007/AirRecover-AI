@@ -263,7 +263,18 @@ class AirRecoverHandler(BaseHTTPRequestHandler):
             if path == "/api/recovery/run":
                 preset_id = str(body.get("scenario_preset") or "baseline")
                 preset = SCENARIO_PRESETS.get(preset_id, SCENARIO_PRESETS["baseline"])
-                budget = body.get("budget", preset.get("budget"))
+                # api.js always sends an explicit "budget" key (`budget ?? null`),
+                # so `body.get("budget", preset.get("budget"))` never falls back
+                # to the preset's own default: dict.get()'s default only applies
+                # when the key is ABSENT, not when it is present with value
+                # None/null. Every UI-triggered run therefore silently ran with
+                # budget_usd=None, even for the "Constrained Recovery Budget"
+                # (tight_budget) preset whose entire purpose is a $15,000 cap --
+                # that cap never reached the pipeline. Treat an explicit null the
+                # same as an absent key: fall back to the preset's own budget.
+                budget = body.get("budget")
+                if budget is None:
+                    budget = preset.get("budget")
                 time_limit = float(body.get("time_limit_sec") or 30.0)
 
                 preds_df = _build_predictions_for_preset(preset_id)
