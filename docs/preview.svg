@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 382" role="img" aria-labelledby="title">
+<title id="title">Custom recovery   /   Review before execution</title>
+<rect width="1000" height="382" rx="22" fill="#0b1428"/>
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#b7cae5"/></marker></defs>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="34" y="48" fill="#f5f9ff" font-weight="bold" font-size="26">Custom recovery   /   Review before execution</text>
+<g transform="translate(34 83)">
+<rect width="288" height="96" rx="13" fill="#6cd6ff" fill-opacity=".09" stroke="#6cd6ff"/>
+<circle cx="21" cy="30" r="5" fill="#6cd6ff"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#6cd6ff">Describe</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Origin or flight IDs</text>
+</g>
+<g transform="translate(356 83)">
+<rect width="288" height="96" rx="13" fill="#ccb2ff" fill-opacity=".09" stroke="#ccb2ff"/>
+<circle cx="21" cy="30" r="5" fill="#ccb2ff"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#ccb2ff">Edit assumptions</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Duration + delay floor</text>
+</g>
+<g transform="translate(678 83)">
+<rect width="288" height="96" rx="13" fill="#ffc368" fill-opacity=".09" stroke="#ffc368"/>
+<circle cx="21" cy="30" r="5" fill="#ffc368"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#ffc368">Preview</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Check affected departures</text>
+</g>
+<g transform="translate(34 223)">
+<rect width="288" height="96" rx="13" fill="#54e6bd" fill-opacity=".09" stroke="#54e6bd"/>
+<circle cx="21" cy="30" r="5" fill="#54e6bd"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#54e6bd">Dashboard</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Inspect the selected run</text>
+</g>
+<g transform="translate(356 223)">
+<rect width="288" height="96" rx="13" fill="#54e6bd" fill-opacity=".09" stroke="#54e6bd"/>
+<circle cx="21" cy="30" r="5" fill="#54e6bd"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#54e6bd">Run recovery</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Score, solve and check</text>
+</g>
+<g transform="translate(678 223)">
+<rect width="288" height="96" rx="13" fill="#ffc368" fill-opacity=".09" stroke="#ffc368"/>
+<circle cx="21" cy="30" r="5" fill="#ffc368"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#ffc368">Confirm</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Cancel to keep editing</text>
+</g>
+<path d="M323 131 l29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M645 131 l29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M822 180 l0 39" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M677 271 l-29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M355 271 l-29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+</g>
+</svg>

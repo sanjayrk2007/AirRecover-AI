@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 522" role="img" aria-labelledby="title">
+<title id="title">Assistant   /   Where each answer comes from</title>
+<rect width="1000" height="522" rx="22" fill="#0b1428"/>
+<defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#b7cae5"/></marker></defs>
+<g font-family="DejaVu Sans, sans-serif">
+<text x="34" y="48" fill="#f5f9ff" font-weight="bold" font-size="26">Assistant   /   Where each answer comes from</text>
+<g transform="translate(34 83)">
+<rect width="288" height="96" rx="13" fill="#6cd6ff" fill-opacity=".09" stroke="#6cd6ff"/>
+<circle cx="21" cy="30" r="5" fill="#6cd6ff"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#6cd6ff">Flight question</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Assignment, risk or delay</text>
+</g>
+<g transform="translate(356 83)">
+<rect width="288" height="96" rx="13" fill="#6cd6ff" fill-opacity=".09" stroke="#6cd6ff"/>
+<circle cx="21" cy="30" r="5" fill="#6cd6ff"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#6cd6ff">Selected run</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Read recorded values</text>
+</g>
+<g transform="translate(678 83)">
+<rect width="288" height="96" rx="13" fill="#54e6bd" fill-opacity=".09" stroke="#54e6bd"/>
+<circle cx="21" cy="30" r="5" fill="#54e6bd"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#54e6bd">Direct answer</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Flight-specific details</text>
+</g>
+<g transform="translate(34 223)">
+<rect width="288" height="96" rx="13" fill="#ccb2ff" fill-opacity=".09" stroke="#ccb2ff"/>
+<circle cx="21" cy="30" r="5" fill="#ccb2ff"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#ccb2ff">Interpretation</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">A run question for Qwen</text>
+</g>
+<g transform="translate(356 223)">
+<rect width="288" height="96" rx="13" fill="#ccb2ff" fill-opacity=".09" stroke="#ccb2ff"/>
+<circle cx="21" cy="30" r="5" fill="#ccb2ff"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#ccb2ff">Evidence selection</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Check record references</text>
+</g>
+<g transform="translate(678 223)">
+<rect width="288" height="96" rx="13" fill="#54e6bd" fill-opacity=".09" stroke="#54e6bd"/>
+<circle cx="21" cy="30" r="5" fill="#54e6bd"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#54e6bd">Run briefing</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Facts or fallback</text>
+</g>
+<g transform="translate(34 363)">
+<rect width="288" height="96" rx="13" fill="#ffc368" fill-opacity=".09" stroke="#ffc368"/>
+<circle cx="21" cy="30" r="5" fill="#ffc368"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#ffc368">General advice</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Strategy or technology</text>
+</g>
+<g transform="translate(356 363)">
+<rect width="288" height="96" rx="13" fill="#ffc368" fill-opacity=".09" stroke="#ffc368"/>
+<circle cx="21" cy="30" r="5" fill="#ffc368"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#ffc368">Local Qwen</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Question + prior topic</text>
+</g>
+<g transform="translate(678 363)">
+<rect width="288" height="96" rx="13" fill="#ff9eac" fill-opacity=".09" stroke="#ff9eac"/>
+<circle cx="21" cy="30" r="5" fill="#ff9eac"/>
+<text x="36" y="37" font-size="20" font-weight="bold" fill="#ff9eac">Advisory reply</text>
+<text x="16" y="71" font-size="17" fill="#e0eafa">Unverified guidance</text>
+</g>
+<path d="M323 131 l29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M645 131 l29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M323 271 l29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M645 271 l29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M323 411 l29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+<path d="M645 411 l29 0" stroke="#b7cae5" stroke-width="2.5" marker-end="url(#tip)"/>
+</g>
+</svg>

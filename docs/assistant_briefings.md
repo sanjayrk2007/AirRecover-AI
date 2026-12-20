@@ -1,63 +1,44 @@
-# Interactive recovery briefings
+# AI Operations Assistant
 
-Apply against v0.9.0. Restart the API and reload the frontend. Existing LLM
-enablement settings still apply. No new packages or model downloads are needed.
+[Quick start](../README.md#quick-start) · [Try a custom disruption](../frontend/README.md#try-a-dfw-disruption)
 
-## What changed
+**Use Auto for questions about your recovery plan.** Choose **Ask Qwen · general advice** for broader strategy questions. This setting sends every question to the advisory service, which sees only your question and up to one previous topic.
 
-For interpretation questions Qwen selects an angle and up to three records
-(five for management summaries) from a numbered list in the current run.
-A small JSON schema limits the response to those choices. The backend renders
-bounded guidance and canonical evidence through the existing validator.
-It checks membership and evidence integrity. Relevance still depends on Qwen.
-There is no unrestricted generated narrative. Unknown angles, truncated output,
-unsupported questions and invalid references fall back to recorded data.
-The short list includes at most eight individual scenario delays and eight
-assignments. Individual scenarios do not represent weighted expected delays.
-The benchmark and disruption extraction retain their original output formats.
+![Recorded facts answer direct questions. Qwen can select checked evidence for a briefing or provide unverified general guidance separately.](assistant.svg)
 
-Only one unambiguous flight is remembered within a visible run. Changing
-runs or reloading clears this reference. What-if questions open the editor,
-preserving unfinished drafts. Check all fields before confirming. No alternative
-objective or passenger impact is inferred. Aircraft totals sum displayed,
-rounded delay minutes and may differ from rounding after aggregation.
+## Try these questions
 
-## Verification
+| Ask | What to check |
+|---|---|
+| Which flight has the longest expected delay? | Compare the flight and minutes with Recovery Management. |
+| What is its cancellation probability? | Auto can resolve a single flight from the preceding answer. Switching runs or refreshing clears that reference. |
+| Why did the optimizer operate all flights? | Check the cost components and solver status. Pricing a specific alternative requires another solve. |
+| What if the disruption lasts another hour? | Review the editor, update the duration and confirm the new assumptions. |
+| How should airlines communicate delays? | General guidance can draw on Qwen's knowledge. Verify its recommendations separately. |
 
-Run from the repository root with project dependencies installed.
+Advisory mode can produce plausible but unsupported explanations about a plan. Switch back to **Auto** before asking about the optimizer. The assistant has no live incident feed.
 
-    python -m pytest -q tests/test_level_9_production_llm.py
-    node tests/frontend/test_frontend_integration_fixes.js
+## Enable local Qwen
 
-With local Ollama enabled, compare a manager briefing and a question about
-knock-on effects. Verify that the evidence belongs to the selected run.
-Enable INFO logging for src.assistant.recovery_explanation to inspect token
-counts and elapsed seconds. Check for fallbacks separately. No speedup is
-assumed. Ask for the longest expected delay, then ask for its cancellation
-risk. Switch runs and ensure the earlier flight is no longer implied.
-Ask what happens if the disruption lasts another hour and verify that no
-solve occurs without preview and confirmation.
+Manual scenarios and recorded answers work with the default API settings. For drafting, evidence selection and advice, start Ollama and run the following from the repository root with the virtual environment active. Stop any existing AirRecover API process first.
 
-The included tests mock Ollama and exercise JavaScript helpers without a
-browser. Live model quality, latency and interactive browser checks remain
-local verification steps.
+```bash
+ollama pull qwen3.5:4b
+AIRRECOVER_LLM_ENABLED=true python -m src.api.server
+```
 
-## General advice
+Check [API health](http://127.0.0.1:8000/api/health). Look for true values in `ollama_enabled`, `ollama_reachable` and `ollama_model_available`. Then reload the dashboard.
 
-Restart the API and reload the frontend together. In Auto, ask “Should we
-shift to AWS due to a hypothetical Microsoft outage?” or “How can airlines
-communicate delays to passengers?” For an unfamiliar phrasing choose
-**Ask Qwen · general advice**. Switch back to Auto for flight details,
-scenarios and plan analysis. General advice works without a selected run.
+<details>
+<summary>Evidence checks and focused tests</summary>
 
-The local advice endpoint receives the question and up to one prior advisory
-question. It has no solver tools, recovery payload, external lookup or live
-incident feed. Changing runs clears the topic. Advice is qualitative and
-unverified. Basic pattern filters reject numeric statements and some unsafe
-claims, but cannot establish the accuracy of free text. Verify suggestions
-before acting on them. Operational results still use the separate evidence
-path. Test the disabled, offline and enabled states locally. No model speed
-or quality claim follows from mocked tests.
+For selected-run interpretation, Qwen chooses up to three records, or five for briefings, from a shortlist including up to eight scenario delays and eight assignments. The backend checks references, renders recorded facts and falls back when selection fails. Relevance still depends on the model.
 
-Run python -m pytest tests/test_advisory.py tests/test_level_9_production_llm.py -q
-and node tests/frontend/test_frontend_integration_fixes.js.
+Run these checks from the repository root. The Python tests use simulated model replies. Exercise the prompts above in a browser to check live behavior.
+
+```bash
+python -m pytest -q tests/test_api_server.py tests/test_advisory.py tests/test_level_9_production_llm.py
+node tests/frontend/test_frontend_integration_fixes.js
+```
+
+</details>
