@@ -224,3 +224,35 @@ button, select, input { font-family: inherit; }
   .rail-footer { display: none; }
   .split, .kpi-row { grid-template-columns: 1fr; }
 }
+#editor { margin-bottom: 1rem; }
+#editor summary { cursor: pointer; }
+#proposal { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+#proposal input, #description { display: block; padding: 8px; }
+#description { width: 100%; margin-bottom: 8px; }
+#selection, #editor p { font-size: 13px; overflow-wrap: anywhere; }
+#selection { margin: 8px 0; }
+.split > .panel { min-width: 0; }
+.map-legend::after { content: attr(data-tiles); }
+
+#selection { color: #aab8d8; line-height: 1.7; margin: 0 0 16px; }
+#selection summary { cursor: pointer; color: var(--cyan); font-weight: 600; }
+#selection details[open] summary { margin-bottom: 6px; }
+#editor [hidden] { display: none; }
+#editor p, #editor details { color: #acbbdc; line-height: 1.55; }
+#proposal { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); margin-top: 18px; }
+#proposal input, #description { background: var(--bg); color: var(--text); color-scheme: dark;
+  width: 100%; margin-top: 6px; border: 1px solid #394468; border-radius: 5px; font: inherit; }
+#proposal label { font-size: 13px; color: #bdc9e5; }
+#proposal button { min-height: 36px; }
+.flight-row { display: flex; justify-content: space-between; gap: 8px; align-items: center;
+  border-bottom: 1px solid var(--border); padding: 11px 0; font-size: 13px; }
+.flight-row strong, .estimate { font-family: var(--font-mono); }
+.flight-row small, .caption { display: block; color: #acbbdc; font-size: 12px; margin-top: 4px; }
+.flight-row.caption { display: flex; margin: 0; padding-top: 0; }
+.estimate { color: var(--cyan); text-align: right; }
+.panel-chat { height: auto; min-height: 340px; }
+.chat-log { flex: 1 1 auto; max-height: 410px; }
+.chat-log .chip { align-self: flex-start; flex-shrink: 0; }
+.chat-assistant { line-height: 1.75; font-size: 14px; }
+.chat-input-row input { min-width: 0; }
+@media(max-width: 1050px) { .split-assistant { grid-template-columns: 1fr; } }

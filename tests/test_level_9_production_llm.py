@@ -223,3 +223,60 @@ def test_semantic_failure_abstained_status_falls_back_to_none() -> None:
 
     assert explain_recovery_result(result, config=cfg, adapter=adapter) is None
     assert adapter.calls == 1
+
+
+def test_question_scopes_catalog_and_uses_delay_evidence():
+    result = _sample_optimal_result()
+    result["recovery_decisions"]["delays_by_flight_by_scenario"] = {
+        "F001": {"nominal": {"delay_min": 42}},
+        "F002": {"nominal": {"delay_min": 50}},
+    }
+
+    def respond(prompt):
+        assert "Question: Delay for F001?" in prompt
+        assert "Flight F001 has 42 minutes" in prompt
+        assert "Flight F002 has" not in prompt
+        return _make_invocation("invalid")
+
+    adapter = _StubAdapter(OllamaConfig(enabled=True), respond)
+    assert explain_recovery_result(result, adapter=adapter, question="Delay for F001?") is None
+    assert adapter.calls == 1
+
+
+def test_unknown_aircraft_and_flight_ids_in_summary_rejected():
+    from src.assistant.recovery_explanation import _find_unknown_summary_ids
+
+    context = {
+        "flight_and_aircraft_identifiers": {
+            "available": True,
+            "value": {
+                "aircraft_ids": ["AC001", "AC002", "AC003", "AC004"],
+                "flight_ids": ["F001", "F002"],
+            },
+        }
+    }
+    assert _find_unknown_summary_ids("Four aircraft (AC001-AC04) operated.", context) == ["AC04"]
+    assert _find_unknown_summary_ids("Four aircraft (AC001-AC004) operated.", context) == []
+    assert _find_unknown_summary_ids("Flight F999 was delayed.", context) == ["F999"]
+    assert _find_unknown_summary_ids("Flight F999 is outside this run.", context, question="Tell me about F999?") == []
+
+
+def test_explain_recovery_result_rejects_malformed_aircraft_id_in_summary():
+    import re
+    result = _sample_optimal_result()
+    cfg = OllamaConfig(enabled=True)
+
+    def _respond_bad_ac_id(user_prompt: str) -> OllamaInvocation:
+        match = re.search(r'"fact_id":\s*"([^"]+)"', user_prompt)
+        assert match
+        return _make_invocation(json.dumps({
+            "status": "explanation",
+            "summary": "Optimal plan using aircraft AC001-AC04 with zero cancellations.",
+            "claims": [{"explanation": "Selected fact.", "fact_ids": [match.group(1)]}],
+            "limitations": [],
+            "unsupported_requests": [],
+        }))
+
+    adapter = _StubAdapter(cfg, _respond_bad_ac_id)
+    assert explain_recovery_result(result, config=cfg, adapter=adapter) is None
+    assert adapter.calls == 1

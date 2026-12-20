@@ -7,7 +7,13 @@ from __future__ import annotations
 
 import json
 import os
-import traceback
+from pathlib import Path
+from threading import Lock
+from uuid import uuid4
+
+from src.api.hypothetical import propose, validate
+from src.ml.inference import DisruptionPredictor
+from src.optimization.recovery_pipeline import score_ml_predictions
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -16,7 +22,7 @@ from urllib.parse import urlparse
 import numpy as np
 import pandas as pd
 
-from src.assistant.ollama_adapter import OllamaConfig
+from src.assistant.ollama_adapter import OllamaAdapter, OllamaConfig
 from src.assistant.recovery_context import build_recovery_context
 from src.assistant.recovery_explanation import explain_recovery_result
 from src.optimization.milp_inputs import load_aircraft, load_flights
@@ -139,15 +145,8 @@ def _build_network_payload() -> dict[str, Any]:
         set(flights_df["origin"].astype(str)).union(set(flights_df["destination"].astype(str)))
     )
     airports = []
-    for idx, code in enumerate(airports_used):
-        coords = AIRPORT_COORDS.get(
-            code,
-            {
-                "name": f"Airport {code}",
-                "lat": 35.0 + (idx % 5) * 2.5,
-                "lon": -110.0 + (idx // 5) * 8.0,
-            },
-        )
+    for code in airports_used:
+        coords = AIRPORT_COORDS[code]
         airports.append({"code": code, **coords})
 
     flights = _json_safe(flights_df.to_dict(orient="records"))
@@ -164,36 +163,95 @@ def _build_network_payload() -> dict[str, Any]:
     }
 
 
-def _build_predictions_for_preset(preset_id: str) -> pd.DataFrame:
-    """Construct per-flight ML prediction inputs for the selected scenario preset.
+_LOCK = Lock()
+_RUNS = {}
+SOURCE = ("Model scores on synthetic schedules with UTC hours, approximate great-circle "
+          "miles and pooled synthetic demo history. Risk is before scenario adjustments.")
 
-    Must cover the SAME frozen Milestone 1 network (flight_id-for-flight_id)
-    that `run_recovery_pipeline` -> `assemble_milp_inputs` loads internally
-    via `load_flights()`, or `scenario_framework.validate_ml_predictions`
-    rejects the run with an ML-prediction coverage mismatch.
-    """
-    preset = SCENARIO_PRESETS.get(preset_id, SCENARIO_PRESETS["baseline"])
-    flights_df = load_flights()
-    rng = np.random.default_rng(42)
-    base_delay = rng.uniform(0.08, 0.38, size=len(flights_df))
-    base_cancel = rng.uniform(0.01, 0.08, size=len(flights_df))
 
-    delay_prob = np.clip(base_delay * preset["delay_scale"], 0.01, 0.95)
-    cancel_prob = np.clip(base_cancel * preset["cancel_scale"], 0.005, 0.65)
-    # Ensure delay + cancel <= 0.98
-    total = delay_prob + cancel_prob
-    over = total > 0.98
-    if np.any(over):
-        delay_prob[over] = delay_prob[over] * (0.98 / total[over])
-        cancel_prob[over] = cancel_prob[over] * (0.98 / total[over])
+def _features():
+    flights = load_flights()
+    # Fixture routes differ from the operational network. Use only pooled
+    # historical priors, never row position or the fixture's schedule.
+    fixture = pd.read_csv(Path(__file__).resolve().parents[2] / "tests/fixtures/sample_or_demo_flights.csv")
+    history = fixture.filter(regex="^(origin|route|dest)_").median()
+    x = pd.DataFrame([history.to_dict()] * len(flights), index=flights.index)
+    x["flight_id"], x["Origin"], x["Dest"] = flights.flight_id, flights.origin, flights.destination
+    dep, arr = flights.scheduled_departure_utc, flights.scheduled_arrival_utc
+    x["FlightDate"] = dep.dt.strftime("%Y-%m-%d")
+    x["day_of_week"], x["day_of_month"], x["month"] = dep.dt.day_of_week, dep.dt.day, dep.dt.month
+    x["is_weekend"] = (dep.dt.day_of_week >= 5).astype(int)
+    x["scheduled_duration"] = (arr - dep).dt.total_seconds() / 60
+    for prefix, times in (("dep", dep), ("arr", arr)):
+        angle = times.dt.hour * np.pi / 12
+        x[prefix + "_hour_sin"], x[prefix + "_hour_cos"] = np.sin(angle), np.cos(angle)
 
-    return pd.DataFrame(
-        {
-            "flight_id": flights_df["flight_id"].astype(str),
-            "delay_probability": np.round(delay_prob, 4),
-            "cancellation_probability": np.round(cancel_prob, 4),
-        }
-    )
+    def miles(origin, dest):
+        a, b = AIRPORT_COORDS[origin], AIRPORT_COORDS[dest]
+        lat, lon, lat2, lon2 = np.radians([a["lat"], a["lon"], b["lat"], b["lon"]])
+        h = np.sin((lat2-lat)/2)**2 + np.cos(lat)*np.cos(lat2)*np.sin((lon2-lon)/2)**2
+        return 7918 * np.arcsin(np.sqrt(h))
+
+    x["distance"] = [miles(o, d) for o, d in zip(x.Origin, x.Dest)]
+    return x
+
+
+def _build_predictions_for_preset(preset_id):
+    if preset_id not in SCENARIO_PRESETS:
+        raise ValueError("Unknown preset")
+    return score_ml_predictions(_features(), DisruptionPredictor())
+
+
+def _run(body):
+    custom = body.get("custom")
+    key = body.get("scenario_preset", "baseline")
+    if key == "custom":
+        if body.get("confirmed") is not True:
+            raise ValueError("Explicit confirmation required")
+        preview = validate(custom)
+        floors = dict.fromkeys(preview["affected"], custom["delay_min"])
+        preset = SCENARIO_PRESETS["baseline"]
+    elif isinstance(key, str) and key in SCENARIO_PRESETS and body.get("custom") is None:
+        preset, floors = SCENARIO_PRESETS[key], {}
+    else:
+        raise ValueError("Invalid scenario")
+    budget = body.get("budget")
+    if budget is None:
+        budget = preset["budget"]
+    limit = body.get("time_limit_sec", 30)
+    if type(limit) not in (float, int) or not 0 < limit <= 300:
+        raise ValueError("Time limit must be in (0, 300] seconds")
+    if budget is not None and (type(budget) not in (float, int) or not 0 <= budget < float("inf")):
+        raise ValueError("Invalid budget")
+    config = RecoveryPipelineConfig(budget_usd=budget, time_limit_sec=limit,
+                                    delay_floors=floors, delay_scale=preset["delay_scale"],
+                                    cancel_scale=preset["cancel_scale"])
+    try:
+        scores = _build_predictions_for_preset(preset["id"])
+    except Exception as exc:
+        raise RuntimeError("ML unavailable. Check model artifacts, fixture and library versions.") from exc
+    result = run_recovery_pipeline(ml_predictions=scores, config=config)
+    run_id = uuid4().hex
+    result.setdefault("run_metadata", {})["run_id"] = run_id
+    if result.get("ml_predictions"):
+        result["ml_predictions"]["note"] = SOURCE
+    payload = _json_safe({
+        "run_id": run_id, "scenario_preset": key,
+        "configuration": {**vars(config), "custom": custom},
+        "pipeline_result": result, "recovery_context": build_recovery_context(result),
+    })
+    json.dumps(payload, allow_nan=False)
+    with _LOCK:
+        _RECENT_RUNS[key] = payload
+        _RUNS[payload["run_id"]] = payload
+        if len(_RUNS) > 64:
+            del _RUNS[next(iter(_RUNS))]
+    return payload
+
+
+def _recent():
+    with _LOCK:
+        return list(_RECENT_RUNS.values())
 
 
 class AirRecoverHandler(BaseHTTPRequestHandler):
@@ -202,6 +260,7 @@ class AirRecoverHandler(BaseHTTPRequestHandler):
     def _send_json(self, status: int, payload: Any) -> None:
         body = json.dumps(_json_safe(payload), allow_nan=False).encode("utf-8")
         self.send_response(status)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -229,6 +288,7 @@ class AirRecoverHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/health":
                 cfg = OllamaConfig.from_env()
+                probe = OllamaAdapter(cfg).probe()
                 self._send_json(
                     HTTPStatus.OK,
                     {
@@ -236,6 +296,8 @@ class AirRecoverHandler(BaseHTTPRequestHandler):
                         "service": "airrecover-ai-api",
                         "ollama_enabled": cfg.enabled,
                         "ollama_model": cfg.model,
+                        "ollama_reachable": probe["reachable"],
+                        "ollama_model_available": probe["model_available"],
                     },
                 )
             elif path == "/api/network":
@@ -244,66 +306,46 @@ class AirRecoverHandler(BaseHTTPRequestHandler):
                 self._send_json(
                     HTTPStatus.OK,
                     {
-                        "presets": list(SCENARIO_PRESETS.values()),
-                        "recent_runs": list(_RECENT_RUNS.values()),
+                        "presets": list(SCENARIO_PRESETS.values()) + [{"id": "custom", "label": "Hypothetical delay"}],
+                        "recent_runs": _recent(),
                     },
                 )
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
-        except Exception as exc:
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": str(exc), "trace": traceback.format_exc()},
-            )
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except RuntimeError as exc:
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+        except Exception:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Backend request failed"})
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
             body = self._read_json_body()
+            if not isinstance(body, dict):
+                raise ValueError("Expected JSON object")
             if path == "/api/recovery/run":
-                preset_id = str(body.get("scenario_preset") or "baseline")
-                preset = SCENARIO_PRESETS.get(preset_id, SCENARIO_PRESETS["baseline"])
-                # api.js always sends an explicit "budget" key (`budget ?? null`),
-                # so `body.get("budget", preset.get("budget"))` never falls back
-                # to the preset's own default: dict.get()'s default only applies
-                # when the key is ABSENT, not when it is present with value
-                # None/null. Every UI-triggered run therefore silently ran with
-                # budget_usd=None, even for the "Constrained Recovery Budget"
-                # (tight_budget) preset whose entire purpose is a $15,000 cap --
-                # that cap never reached the pipeline. Treat an explicit null the
-                # same as an absent key: fall back to the preset's own budget.
-                budget = body.get("budget")
-                if budget is None:
-                    budget = preset.get("budget")
-                time_limit = float(body.get("time_limit_sec") or 30.0)
-
-                preds_df = _build_predictions_for_preset(preset_id)
-                config = RecoveryPipelineConfig(
-                    budget_usd=float(budget) if budget is not None else None,
-                    time_limit_sec=time_limit,
-                )
-                result = run_recovery_pipeline(ml_predictions=preds_df, config=config)
-                context = build_recovery_context(result)
-                payload = {
-                    "scenario_preset": preset_id,
-                    "pipeline_result": result,
-                    "recovery_context": context,
-                }
-                _RECENT_RUNS[preset_id] = payload
-                self._send_json(HTTPStatus.OK, payload)
-
+                self._send_json(HTTPStatus.OK, _run(body))
+            elif path == "/api/assistant/propose":
+                self._send_json(HTTPStatus.OK, propose(body.get("description"), OllamaConfig.from_env()))
+            elif path == "/api/recovery/preview":
+                self._send_json(HTTPStatus.OK, validate(body.get("custom")))
             elif path == "/api/assistant/explain":
-                pipeline_result = body.get("pipeline_result")
-                if not isinstance(pipeline_result, dict):
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST,
-                        {"error": "pipeline_result dict is required"},
-                    )
+                run_id = body.get("run_id")
+                question = body.get("question", "")
+                if not isinstance(question, str) or len(question) > 2000:
+                    raise ValueError("Invalid question")
+                with _LOCK:
+                    run = _RUNS.get(str(run_id)) or next(
+                        (r for r in _RECENT_RUNS.values() if r["run_id"] == run_id), None)
+                if not run:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Run unavailable. Refresh or rerun."})
                     return
-
-                context = build_recovery_context(pipeline_result)
+                pipeline_result = run["pipeline_result"]
+                context = run["recovery_context"]
                 cfg = OllamaConfig.from_env()
-                explanation = explain_recovery_result(pipeline_result, config=cfg)
+                explanation = explain_recovery_result(pipeline_result, config=cfg, question=question)
                 self._send_json(
                     HTTPStatus.OK,
                     {
@@ -315,11 +357,12 @@ class AirRecoverHandler(BaseHTTPRequestHandler):
                 )
             else:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
-        except Exception as exc:
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": str(exc), "trace": traceback.format_exc()},
-            )
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except RuntimeError as exc:
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+        except Exception:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Backend request failed"})
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         # Keep server logs concise

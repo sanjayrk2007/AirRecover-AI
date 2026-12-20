@@ -235,43 +235,20 @@ check("recovery-decisions table and compare/analytics views pass scenario_assump
 });
 
 // ---------------------------------------------------------------------
-// Fix #9: "elevated cancellation risk" must use one named, reusable
-// constant consistent with scenario_framework.py's
-// DEFAULT_CANCELLATION_THRESHOLD (0.05) and the ~0.2 ceiling that
-// server.py's worst-case preset actually produces -- not a hardcoded
-// `>= 0.3` that can never fire -- defined once and reused everywhere.
-// ---------------------------------------------------------------------
-check("elevated-cancellation-risk threshold is a single named constant, never a bare 0.3", () => {
-  assert.ok(
-    /const\s+ELEVATED_CANCELLATION_RISK_THRESHOLD\s*=\s*0?\.\d+/.test(code),
-    "expected a single named ELEVATED_CANCELLATION_RISK_THRESHOLD constant"
-  );
-  const thresholdMatch = code.match(/const\s+ELEVATED_CANCELLATION_RISK_THRESHOLD\s*=\s*(0?\.\d+)/);
-  const thresholdValue = Number(thresholdMatch[1]);
-  assert.ok(
-    thresholdValue > 0.05 && thresholdValue < 0.3,
-    "threshold must sit above scenario_framework.py's DEFAULT_CANCELLATION_THRESHOLD (0.05) " +
-      "and below the old dead 0.3 value, inside the range server.py's presets can actually reach"
-  );
-
-  // No remaining bare `>= 0.3` cancellation-risk comparisons anywhere.
-  assert.ok(
-    !/cancellation_probability\s*>=\s*0\.3\b/.test(code),
-    "no hardcoded `cancellation_probability >= 0.3` comparison should remain"
-  );
-
-  // Every comparison against cancellation_probability must use the constant.
-  const comparisons = code.match(/cancellation_probability\s*>=\s*[\w.]+/g) || [];
-  assert.ok(comparisons.length >= 3, "expected multiple cancellation_probability comparisons (KPI, feed, map)");
-  comparisons.forEach((cmp) => {
-    assert.ok(
-      cmp.includes("ELEVATED_CANCELLATION_RISK_THRESHOLD"),
-      `comparison "${cmp}" must use the named constant, not a hardcoded number`
-    );
-  });
+check("watch boundaries use model metadata and a separate 3% cancellation review level", () => {
+  const threshold = code.match(/const ELEVATED_CANCELLATION_RISK_THRESHOLD = ([0-9.]+);/)[0];
+  const {delayWatch, cancelWatch} = Function(threshold + extractFunction("delayWatch") +
+    extractFunction("cancelWatch") + "return {delayWatch, cancelWatch}")();
+  assert.ok(delayWatch({delay_probability: .28, delay_threshold: .28}));
+  assert.ok(!delayWatch({delay_probability: .28, delay_threshold: .29}));
+  assert.ok(cancelWatch({cancellation_probability: .03}));
+  assert.ok(!cancelWatch({cancellation_probability: .02999}));
+  for (const name of ["renderKpis", "renderMap", "renderFeed", "answerFromRun"]) {
+    assert.ok(extractFunction(name).includes("cancelWatch"));
+    assert.ok(extractFunction(name).includes("delayWatch"));
+  }
 });
 
-// ---------------------------------------------------------------------
 // LLM explanation rendering bug: explain_recovery_result()
 // (src/assistant/recovery_explanation.py) never returns a top-level
 // "text" field -- its real, validated schema is {status, summary,
@@ -316,6 +293,31 @@ check("assistant model badge is wired to the real ollama_model from /api/health,
     /assistant-model-badge/.test(code) && /h\.ollama_model/.test(code),
     "app.js must set the badge text from the health check's real ollama_model value"
   );
+});
+
+check("feasible incumbents never show an optimal badge", () => {
+  const pill = eval("(" + extractFunction("statusPill") + ")");
+  assert.match(pill("optimal"), /status-ok/);
+  assert.match(pill("feasible_not_proven_optimal"), /status-warn/);
+  assert.match(pill("infeasible"), /status-crit/);
+  assert.match(pill("validation_failed"), /status-crit/);
+  assert.doesNotMatch(pill("solver_unavailable"), /status-ok/);
+  assert.doesNotMatch(pill("<script>x</script>"), /<script>/);
+});
+
+check("answerFromRun refuses solver mutations and distinguishes relative risk rankings", () => {
+  const fn = extractFunction("answerFromRun");
+  assert.ok(fn.includes("cannot modify solver decisions"), "must explicitly refuse solver mutations");
+  assert.ok(fn.includes("what happens if"), "must catch 'what happens if' as hypothetical");
+  assert.ok(fn.includes("Top relative cancellation scores"), "must distinguish relative ranking from absolute threshold");
+  assert.ok(fn.includes("Cancellation probability is an uncalibrated"), "must distinguish ML probability from solver decisions");
+});
+
+check("checkHealth distinguishes configured, reachable, and model available states", () => {
+  const fn = extractFunction("checkHealth");
+  assert.ok(fn.includes("ollama_reachable"), "must inspect ollama_reachable");
+  assert.ok(fn.includes("ollama_model_available"), "must inspect ollama_model_available");
+  assert.ok(fn.includes("model missing"), "must label missing model distinctly");
 });
 
 process.exit(failures === 0 ? 0 : 1);

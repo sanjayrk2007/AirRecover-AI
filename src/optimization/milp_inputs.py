@@ -524,7 +524,7 @@ class MilpInputs:
     scenario_weights: dict[str, float]            # retained scenario_name -> p_omega
 
 
-def assemble_milp_inputs(ml_predictions: pd.DataFrame) -> MilpInputs:
+def assemble_milp_inputs(ml_predictions: pd.DataFrame, *, delay_floors=None) -> MilpInputs:
     """Load, validate and assemble every MILP v1.0 input parameter approved
     for Milestone 1. Does NOT build or solve the MILP, and does NOT modify
     the existing heuristic optimizer -- both are explicitly out of scope
@@ -533,9 +533,17 @@ def assemble_milp_inputs(ml_predictions: pd.DataFrame) -> MilpInputs:
     Public entrypoint, unchanged: loads the five input sources through this
     module's loader functions and delegates to
     `assemble_milp_inputs_from_data`."""
+    flights = load_flights()
+    if delay_floors:
+        if set(delay_floors) - set(flights.flight_id) or any(
+            type(v) is not int or not 1 <= v <= 1440 for v in delay_floors.values()
+        ):
+            raise MilpInputError("Invalid flight or departure delay floor")
+        floors = flights.flight_id.map(delay_floors).fillna(0).astype(int)
+        flights["initial_delay_minutes"] = flights.initial_delay_minutes.clip(lower=floors)
     return assemble_milp_inputs_from_data(
         ml_predictions,
-        flights=load_flights(),
+        flights=flights,
         aircraft=load_aircraft(),
         flight_params=load_milp_flight_params(),
         aircraft_params=load_milp_aircraft_params(),

@@ -25,6 +25,7 @@ const AirRecoverAPI = (() => {
       err.body = body;
       throw err;
     }
+    if (!body || typeof body !== "object") throw new Error("Invalid API response");
     return body;
   }
 
@@ -39,22 +40,30 @@ const AirRecoverAPI = (() => {
     scenarios: () => request("/api/recovery/scenarios"),
 
     // POST /api/recovery/run
-    runRecovery: ({ scenarioPreset, budget, timeLimitSec }) =>
+    runRecovery: ({ scenarioPreset, budget, timeLimitSec, custom }) =>
       request("/api/recovery/run", {
         method: "POST",
         body: JSON.stringify({
+          ...(custom ? {custom, confirmed: true} : {}),
           scenario_preset: scenarioPreset,
           budget: budget ?? null,
           time_limit_sec: timeLimitSec ?? 30,
         }),
       }),
 
+    propose: description => request("/api/assistant/propose", {
+      method: "POST", body: JSON.stringify({description}),
+    }),
+    preview: custom => request("/api/recovery/preview", {
+      method: "POST", body: JSON.stringify({custom}),
+    }),
+
     // POST /api/assistant/explain
-    explain: ({ pipelineResult, question }) =>
+    explain: ({ runId, question }) =>
       request("/api/assistant/explain", {
         method: "POST",
         body: JSON.stringify({
-          pipeline_result: pipelineResult,
+          run_id: runId,
           question: question ?? null,
         }),
       }),

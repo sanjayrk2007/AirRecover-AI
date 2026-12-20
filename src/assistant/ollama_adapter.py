@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from typing import Any
+
+import requests
 
 from src.assistant.llm_benchmark import OllamaClient, OllamaInvocation
 
@@ -57,6 +60,52 @@ class OllamaAdapter:
             endpoint=self.config.endpoint,
             timeout_sec=self.config.timeout_sec,
         )
+
+    def probe(self, timeout_sec: float = 2.0) -> dict[str, Any]:
+        """Check whether Ollama is reachable and the configured model is available.
+
+        Never invokes generation and never raises on transport/parse errors.
+        """
+        if not self.config.enabled:
+            return {
+                "configured": False,
+                "reachable": None,
+                "model_available": None,
+                "model": self.config.model,
+            }
+        try:
+            resp = requests.get(f"{self.config.endpoint.rstrip('/')}/api/tags", timeout=timeout_sec)
+            if not resp.ok:
+                return {
+                    "configured": True,
+                    "reachable": True,
+                    "model_available": False,
+                    "model": self.config.model,
+                    "error": f"HTTP {resp.status_code}",
+                }
+            data = resp.json()
+            models = data.get("models", []) if isinstance(data, dict) else []
+            names = {
+                str(m.get("name") or m.get("model") or "")
+                for m in models
+                if isinstance(m, dict)
+            }
+            target = self.config.model
+            available = target in names or (":" not in target and f"{target}:latest" in names)
+            return {
+                "configured": True,
+                "reachable": True,
+                "model_available": available,
+                "model": target,
+            }
+        except (requests.RequestException, ValueError) as exc:
+            return {
+                "configured": True,
+                "reachable": False,
+                "model_available": False,
+                "model": self.config.model,
+                "error": str(exc),
+            }
 
     def generate_explanation(
         self,

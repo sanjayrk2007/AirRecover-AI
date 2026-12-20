@@ -252,4 +252,4 @@ reports/level_3/cancellation_history/cancellation_q3_with_history.csv
 # Node.js dependencies and generated files
 node_modules/
 frontend.bak/
-dist/
+dist

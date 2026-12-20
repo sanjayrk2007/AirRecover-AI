@@ -13,6 +13,7 @@ falls back deterministically to `None`.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from src.assistant.llm_benchmark import (
@@ -22,11 +23,44 @@ from src.assistant.llm_benchmark import (
     build_user_prompt,
 )
 from src.assistant.llm_fact_verification import build_fact_catalog
-from src.assistant.llm_response_validation import FACT_TYPES, validate_response
+from src.assistant.llm_response_validation import validate_response
 from src.assistant.ollama_adapter import OllamaAdapter, OllamaConfig
 from src.assistant.recovery_context import build_recovery_context
 
 ELIGIBLE_PIPELINE_STATUSES = {"optimal", "feasible_not_proven_optimal"}
+
+
+def _find_unknown_summary_ids(
+    summary: str,
+    context: dict[str, Any],
+    question: str = "",
+) -> list[str]:
+    """Return aircraft/flight IDs appearing in `summary` that are absent from the run.
+
+    Allows flight IDs explicitly echoed from the user's `question` so safe
+    refusals about unknown flights are not penalized, while rejecting fabricated
+    or malformed IDs such as ``AC04`` (instead of ``AC004``).
+    """
+    ids_section = context.get("flight_and_aircraft_identifiers") or {}
+    if ids_section.get("available") is not True:
+        return []
+    values = ids_section.get("value") or {}
+    known_aircraft = {str(a).upper() for a in (values.get("aircraft_ids") or [])}
+    known_flights = {str(f).upper() for f in (values.get("flight_ids") or [])}
+    question_ids = {m.upper() for m in re.findall(r"\bF\d+\b", question or "", flags=re.IGNORECASE)}
+
+    unknown: list[str] = []
+    if known_aircraft:
+        for ac_id in re.findall(r"\bAC\d+\b", summary, flags=re.IGNORECASE):
+            token = ac_id.upper()
+            if token not in known_aircraft and token not in unknown:
+                unknown.append(token)
+    if known_flights:
+        for fl_id in re.findall(r"\bF\d{3,4}\b", summary, flags=re.IGNORECASE):
+            token = fl_id.upper()
+            if token not in known_flights and token not in question_ids and token not in unknown:
+                unknown.append(token)
+    return unknown
 
 
 def _build_production_fixture(
@@ -35,14 +69,18 @@ def _build_production_fixture(
 ) -> dict[str, Any]:
     """Construct a fixture-compatible payload for Level 8 grounding & validation."""
     registry = context.get("evidence_registry") or {}
-    available_ids = sorted(
-        str(entry["evidence_id"])
-        for entry in registry.values()
-        if isinstance(entry, dict)
-        and entry.get("available") is True
-        and entry.get("evidence_id")
-    )
-    permitted_evidence_ids = {fact_type: list(available_ids) for fact_type in FACT_TYPES}
+    sources = {
+        "solver_status": "solver_status", "assignment": "assignments",
+        "cancellation": "cancellations", "cancellation_summary": "cancellations",
+        "scenario_delay": "scenario_delays", "delay": "scenario_delays",
+        "objective": "objective_and_costs", "cost": "objective_and_costs",
+        "c1_c10": "c1_c10_validation",
+        "independent_validation": "independent_objective_validation",
+    }
+    permitted_evidence_ids = {
+        kind: [registry[key]["evidence_id"]]
+        for kind, key in sources.items() if registry.get(key, {}).get("available")
+    }
     run_id = (pipeline_result.get("run_metadata") or {}).get("run_id") or "prod-recovery"
     return {
         "case_id": str(run_id),
@@ -58,6 +96,7 @@ def explain_recovery_result(
     *,
     config: OllamaConfig | None = None,
     adapter: OllamaAdapter | None = None,
+    question: str = "",
     baseline_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Generate and validate a natural-language explanation for a recovery result.
@@ -83,7 +122,16 @@ def explain_recovery_result(
         return None
 
     fixture = _build_production_fixture(pipeline_result, context)
+    fixture["question"] = question
     fact_catalog = build_fact_catalog(fixture)
+    if question:
+        # Keep detailed scenarios inside the small local context window.
+        ids = set(re.findall(r"\bF\d+\b", question.upper()))
+        fact_catalog["facts"] = [
+            entry for entry in fact_catalog["facts"]
+            if (entry["type"] != "delay" or ids)
+            and (not ids or (entry.get("fact") or {}).get("flight_id") in ids | {None})
+        ]
     user_prompt = build_user_prompt(fixture, fact_catalog=fact_catalog)
 
     llm_adapter = adapter or OllamaAdapter(effective_config)
@@ -111,6 +159,10 @@ def explain_recovery_result(
     ):
         return None
 
+    if question and not parsed.data["claims"]:
+        return None
+    if _find_unknown_summary_ids(parsed.data["summary"], context, question=question):
+        return None
     return {
         "status": parsed.data["status"],
         "summary": parsed.data["summary"],

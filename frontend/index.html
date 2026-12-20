@@ -60,6 +60,7 @@
       </div>
     </header>
 
+    <div id="selection" role="status"></div>
     <!-- OVERVIEW -->
     <section class="view is-active" id="view-overview">
       <div class="kpi-row" id="kpi-row"></div>
@@ -75,14 +76,14 @@
           </div>
           <div id="map" class="map-canvas"></div>
           <div class="map-legend">
-            <span><i class="sw sw-ok"></i>On time</span>
-            <span><i class="sw sw-warn"></i>Elevated delay risk</span>
-            <span><i class="sw sw-crit"></i>Elevated cancellation risk</span>
+            <span><i class="sw sw-ok"></i>Scheduled route</span>
+            <span><i class="sw sw-warn"></i>Delay watch</span>
+            <span><i class="sw sw-crit"></i>Cancellation watch (low confidence)</span>
           </div>
         </div>
         <div class="panel panel-feed">
-          <div class="panel-head"><h2>Recent Events</h2></div>
-          <ul class="feed" id="events-feed"></ul>
+          <div class="panel-head"><h2>Flight impact</h2></div>
+          <div class="flight-row caption"><span>Base ML risks · ◆ watch</span><span>Plan delay</span></div><ul class="feed" id="events-feed"></ul>
         </div>
       </div>
     </section>
@@ -103,7 +104,7 @@
           <div class="table-wrap">
             <table class="data-table" id="assignments-table">
               <thead>
-                <tr><th>Flight</th><th>Origin</th><th>Destination</th><th>Assigned Tail</th><th>Status</th><th>Delay (min)</th></tr>
+                <tr><th>Flight</th><th>Origin</th><th>Destination</th><th>Assigned Tail</th><th>Status</th><th>Expected delay (min)</th></tr>
               </thead>
               <tbody></tbody>
             </table>
@@ -134,7 +135,7 @@
     <section class="view" id="view-analytics">
       <div class="split">
         <div class="panel">
-          <div class="panel-head"><h2>Delay &amp; Cancellation Trend</h2></div>
+          <div class="panel-head"><h2>Session trend · successful runs</h2></div>
           <canvas id="chart-trend" height="220"></canvas>
         </div>
         <div class="panel">
@@ -156,23 +157,42 @@
 
     <!-- ASSISTANT -->
     <section class="view" id="view-assistant">
+      <details class="panel" id="editor">
+        <summary>Create or edit a hypothetical disruption</summary>
+        <p>Only minimum departure delays are simulated. Service outages, closures, forced cancellations
+        and passenger connections are unsupported. Type and severity are labels.</p>
+        <p id="manual-help" hidden>Ollama is off. Enter assumptions below to review a disruption manually.</p><textarea id="description" maxlength="2000" placeholder="Describe an outage, affected flights, duration and minimum delay in minutes"></textarea>
+        <button class="btn" id="interpret">Draft with local assistant</button>
+        <details><summary>Available airports and flights</summary><p id="scope"></p></details>
+        <form id="proposal">
+          <label>Type <input name="type" required maxlength="100"></label>
+          <label>Severity <input name="severity" required maxlength="100"></label>
+          <label>Departure airports <input name="airports" placeholder="DFW, ORD"></label>
+          <label>Flight IDs (optional) <input name="flights" placeholder="F001, F002"></label>
+          <label>Duration (min) <input name="duration_min" required type="number" min="1" max="1440"></label>
+          <label>Minimum delay (min) <input name="delay_min" required type="number" min="1" max="1440"></label>
+          <button class="btn btn-primary">Review and confirm…</button>
+        </form>
+        <p>Window starts at the earliest selected departure and excludes the end time. Existing larger delays remain.</p>
+        <p id="proposal-note" role="status"></p>
+      </details>
       <div class="split split-assistant">
         <div class="panel panel-chat">
           <div class="panel-head"><h2>Operations Assistant</h2><span class="badge badge-muted" id="assistant-model-badge">explains validated results only</span></div>
           <div class="chat-log" id="chat-log">
             <div class="chat-msg chat-system">
-              Ask about the most recent recovery run &mdash; aircraft assignments, costs, constraints, or why a decision was made. The assistant explains backend-validated results; it cannot change them.
+              Ask about the selected run. The assistant selects verified facts and cannot change decisions.
             </div>
           </div>
           <form class="chat-input-row" id="chat-form">
-            <input type="text" id="chat-input" placeholder="e.g. Why was DL4821 reassigned to N221AR?" autocomplete="off" />
+            <input type="text" id="chat-input" placeholder="e.g. What is the total cost?" autocomplete="off" />
             <button type="submit" class="btn btn-primary">Ask</button>
           </form>
         </div>
         <div class="panel panel-evidence">
           <div class="panel-head"><h2>Supporting Evidence</h2></div>
           <div id="evidence-body" class="evidence-body">
-            <p class="empty-note">Evidence from the most recent recovery run will appear here once you ask a question.</p>
+            <p class="empty-note">Evidence from the selected run will appear here once you ask a question.</p>
           </div>
         </div>
       </div>

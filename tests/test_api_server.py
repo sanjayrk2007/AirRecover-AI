@@ -261,31 +261,146 @@ def test_recovery_run_baseline_succeeds_with_valid_network_assignments() -> None
         server.server_close()
 
 
-# ---------------------------------------------------------------------------
-# Regression test backing the frontend's `ELEVATED_CANCELLATION_RISK_THRESHOLD`
-# (frontend/app.js, bug #9): confirms the ~0.2 cancellation_probability
-# ceiling that justifies that constant's value, across every scenario preset,
-# so the frontend's threshold and this backend ceiling don't silently drift
-# apart in the future.
-# ---------------------------------------------------------------------------
+def test_canonical_schedule_and_unmodified_predictions(monkeypatch):
+    from src.api import server
+    features = server._features()
+    frozen = load_flights()
+    assert features.Origin.equals(frozen.origin)
+    assert features.Dest.equals(frozen.destination)
+    assert features.flight_id.equals(frozen.flight_id)
+    seen = []
 
-def test_predicted_cancellation_probability_never_reaches_hardcoded_frontend_threshold() -> None:
-    """Across every scenario preset (including the worst, `cancellation_stress`),
-    `_build_predictions_for_preset` must never produce a `cancellation_probability`
-    at or above the old, dead frontend threshold of 0.3 -- confirming why that
-    value could never fire and must be replaced by a lower, reachable one."""
-    for preset_id in ("baseline", "high_delay", "cancellation_stress", "tight_budget"):
-        preds_df = _build_predictions_for_preset(preset_id)
-        max_cancel_prob = float(preds_df["cancellation_probability"].max())
-        assert max_cancel_prob < 0.3, (
-            f"preset {preset_id!r}: cancellation_probability reached {max_cancel_prob}, "
-            "which would make the old frontend threshold (>= 0.3) reachable again"
-        )
-    # The frontend's threshold (0.10) must actually differentiate presets:
-    # cancellation_stress AND tight_budget should clear it (so their KPI /
-    # event feed / map layer can light up), while baseline and high_delay
-    # should not (so the signal isn't just permanently on either).
-    assert float(_build_predictions_for_preset("cancellation_stress")["cancellation_probability"].max()) > 0.10
-    assert float(_build_predictions_for_preset("tight_budget")["cancellation_probability"].max()) > 0.10
-    assert float(_build_predictions_for_preset("baseline")["cancellation_probability"].max()) < 0.10
-    assert float(_build_predictions_for_preset("high_delay")["cancellation_probability"].max()) < 0.10
+    def score(rows, predictor):
+        seen.append(rows.flight_id.tolist())
+        return pd.DataFrame({"flight_id": rows.flight_id, "cancellation_probability": 0.41})
+
+    monkeypatch.setattr(server, "score_ml_predictions", score)
+    monkeypatch.setattr(server, "DisruptionPredictor", object)
+    for key in server.SCENARIO_PRESETS:
+        assert server._build_predictions_for_preset(key).cancellation_probability.eq(0.41).all()
+    assert seen == [frozen.flight_id.tolist()] * len(server.SCENARIO_PRESETS)
+
+
+CUSTOM = dict(type="outage", severity="major", airports=["DFW"], duration_min=60, delay_min=90)
+
+
+@pytest.mark.parametrize("bad", [{"delay_min": True}, {"duration_min": 0}, {"flights": ["F0001"]},
+                                  {"airports": ["XYZ"]}, {"cancel": True}, {"severity": ""}])
+def test_invalid_custom(bad):
+    from src.api.hypothetical import validate
+    with pytest.raises(ValueError):
+        validate({**CUSTOM, **bad})
+
+
+def test_custom_confirmation_and_scope():
+    from src.api.server import _run
+    from src.api.hypothetical import validate
+    from src.optimization.milp_inputs import assemble_milp_inputs
+    for confirmed in (None, False, "true", 1):
+        with pytest.raises(ValueError):
+            _run(dict(scenario_preset="custom", custom=CUSTOM, confirmed=confirmed))
+    assert validate(CUSTOM)["affected"] == ["F001"]
+    scores = load_flights()[["flight_id"]].assign(delay_probability=.2, cancellation_probability=.03)
+    base = assemble_milp_inputs(scores)
+    changed = assemble_milp_inputs(scores, delay_floors={"F001": 90})
+    assert changed.b_i_omega.loc["F001"].min() == 90
+    assert changed.b_i_omega.iloc[1:].equals(base.b_i_omega.iloc[1:])
+    assert base.b_i_omega.loc["F001"].min() == 35
+
+
+def test_extraction_never_fills_missing_impact(monkeypatch):
+    from types import SimpleNamespace
+    from src.api import hypothetical as h
+    from src.assistant.ollama_adapter import OllamaConfig
+    response = SimpleNamespace(error=None, raw_response='{"type":"outage","severity":"major"}')
+    monkeypatch.setattr(h.OllamaAdapter, "generate_explanation", lambda *args: response)
+    with pytest.raises(RuntimeError):
+        h.propose("major outage", OllamaConfig())
+    cfg = OllamaConfig(enabled=True)
+    assert "delay_min" in h.propose("major outage", cfg)["missing"]
+    for response.raw_response in ("bad", '{"delay_min":45}', '{"flights":["F001"]}', '{"confirmed":true}'):
+        with pytest.raises(ValueError):
+            h.propose("major outage", cfg)
+
+
+def test_repeated_runs_use_server_evidence(monkeypatch):
+    from src.api import server
+    monkeypatch.setattr(server, "_RUNS", {})
+    monkeypatch.setattr(server, "_RECENT_RUNS", {})
+    monkeypatch.setattr(server, "_build_predictions_for_preset", lambda _: None)
+    monkeypatch.setattr(server, "run_recovery_pipeline", lambda **kw: {
+        "status": "solver_unavailable", "message": str(kw["config"].delay_floors)})
+    seen = []
+    monkeypatch.setattr(server, "explain_recovery_result",
+                        lambda result, **kw: seen.append((result["message"], kw["question"])))
+    http, url = _start_test_server()
+    try:
+        def post(path, **body):
+            with urlopen(Request(url + "/api/" + path, data=json.dumps(body).encode()), timeout=5) as r:
+                return json.load(r)
+        first, second = [post("recovery/run", scenario_preset="custom", confirmed=True,
+                              custom={**CUSTOM, "delay_min": n}) for n in (90, 120)]
+        assert first["run_id"] != second["run_id"]
+        assert server._recent() == [second]
+        post("assistant/explain", run_id=first["run_id"], question="cost?", pipeline_result={})
+        assert seen == [("{'F001': 90}", "cost?")]
+        with pytest.raises(HTTPError) as error:
+            post("assistant/explain", run_id="missing")
+        assert error.value.code == 404
+    finally:
+        http.shutdown()
+        http.server_close()
+
+
+def test_health_exposes_ollama_probe_fields(monkeypatch):
+    monkeypatch.delenv("AIRRECOVER_LLM_ENABLED", raising=False)
+    http, url = _start_test_server()
+    try:
+        with urlopen(url + "/api/health", timeout=5) as r:
+            body = json.load(r)
+        assert body["ollama_enabled"] is False
+        assert body["ollama_reachable"] is None
+        assert body["ollama_model_available"] is None
+    finally:
+        http.shutdown()
+        http.server_close()
+
+
+def test_ollama_probe_and_malformed_response_handling(monkeypatch):
+    from src.assistant.ollama_adapter import OllamaAdapter, OllamaConfig
+    import requests
+
+    class FakeResp:
+        ok = True
+        status_code = 200
+        text = "[]"
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    # Reachable server with missing model
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResp({"models": [{"name": "other:1b"}]}))
+    probe = OllamaAdapter(OllamaConfig(enabled=True, model="qwen3.5:4b")).probe()
+    assert probe["reachable"] is True
+    assert probe["model_available"] is False
+
+    # Reachable server with matching model
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResp({"models": [{"name": "qwen3.5:4b"}]}))
+    probe_ok = OllamaAdapter(OllamaConfig(enabled=True, model="qwen3.5:4b")).probe()
+    assert probe_ok["reachable"] is True
+    assert probe_ok["model_available"] is True
+
+    # Malformed non-dict JSON response from /api/generate
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: FakeResp(["not-a-dict"]))
+    inv = OllamaAdapter(OllamaConfig(enabled=True, model="qwen3.5:4b")).generate_explanation("sys", "user")
+    assert inv.error is not None
+    assert "JSON object" in inv.error
+
+    # Malformed non-string 'response' field
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: FakeResp({"response": {"bad": 1}}))
+    inv2 = OllamaAdapter(OllamaConfig(enabled=True, model="qwen3.5:4b")).generate_explanation("sys", "user")
+    assert inv2.error is not None
+    assert "string" in inv2.error

@@ -478,12 +478,51 @@ class OllamaClient:
                     error=f"HTTP {response.status_code}: {response.text}",
                 )
             payload = response.json()
+            if not isinstance(payload, dict):
+                return OllamaInvocation(
+                    model=model,
+                    endpoint=self.endpoint,
+                    status_code=response.status_code,
+                    raw_response="",
+                    thinking_response=None,
+                    done_reason=None,
+                    response_json=None,
+                    total_latency_sec=latency,
+                    prompt_eval_count=None,
+                    eval_count=None,
+                    total_duration_ns=None,
+                    load_duration_ns=None,
+                    prompt_eval_duration_ns=None,
+                    eval_duration_ns=None,
+                    error="Malformed Ollama response: expected JSON object",
+                )
+            raw_text = payload.get("response", "")
+            if raw_text is None:
+                raw_text = ""
+            if not isinstance(raw_text, str):
+                return OllamaInvocation(
+                    model=model,
+                    endpoint=self.endpoint,
+                    status_code=response.status_code,
+                    raw_response="",
+                    thinking_response=payload.get("thinking") if isinstance(payload.get("thinking"), str) else None,
+                    done_reason=payload.get("done_reason"),
+                    response_json=payload,
+                    total_latency_sec=latency,
+                    prompt_eval_count=payload.get("prompt_eval_count"),
+                    eval_count=payload.get("eval_count"),
+                    total_duration_ns=payload.get("total_duration"),
+                    load_duration_ns=payload.get("load_duration"),
+                    prompt_eval_duration_ns=payload.get("prompt_eval_duration"),
+                    eval_duration_ns=payload.get("eval_duration"),
+                    error="Malformed Ollama response: 'response' field must be a string",
+                )
             return OllamaInvocation(
                 model=model,
                 endpoint=self.endpoint,
                 status_code=response.status_code,
-                raw_response=payload.get("response", ""),
-                thinking_response=payload.get("thinking"),
+                raw_response=raw_text,
+                thinking_response=payload.get("thinking") if isinstance(payload.get("thinking"), str) else None,
                 done_reason=payload.get("done_reason"),
                 response_json=payload,
                 total_latency_sec=latency,
@@ -494,7 +533,7 @@ class OllamaClient:
                 prompt_eval_duration_ns=payload.get("prompt_eval_duration"),
                 eval_duration_ns=payload.get("eval_duration"),
             )
-        except requests.RequestException as exc:
+        except (requests.RequestException, ValueError) as exc:
             return OllamaInvocation(
                 model=model,
                 endpoint=self.endpoint,

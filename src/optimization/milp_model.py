@@ -569,7 +569,18 @@ def solve_milp_model(
     msg: bool = False,
 ) -> dict:
     """Solve the MILP model using CBC (COIN_CMD) and classify solver outcome."""
-    solver_kwargs: dict = {"msg": msg}
+    # CBC development builds can take the gap exit when roundoff makes
+    # the reported gap slightly negative, even with both limits at zero.
+    # A negative cutoff increment disables that exit and lets search finish.
+    solver_kwargs: dict = {
+        "msg": msg, "gapRel": 0.0, "gapAbs": 0.0,
+        "options": [
+            "increment -1e-10",
+            # Keep CBC's row feasibility tighter for the scaled Big-M
+            # constraints. The independent validator keeps its own tolerance.
+            "primalTolerance 1e-9",
+        ],
+    }
     if time_limit_sec is not None:
         solver_kwargs["timeLimit"] = float(time_limit_sec)
 

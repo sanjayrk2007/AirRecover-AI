@@ -106,6 +106,9 @@ class RecoveryPipelineConfig:
     time_limit_sec: float | None = DEFAULT_TIME_LIMIT_SEC
     budget_usd: float | None = None
     solver_msg: bool = False
+    delay_floors: dict[str, int] | None = None
+    delay_scale: float = 1.0
+    cancel_scale: float = 1.0
     # Relative + absolute tolerance for the independent USD objective cross-check.
     objective_match_rel_tol: float = 0.01
     objective_match_abs_tol_usd: float = 1.0
@@ -199,7 +202,9 @@ def _ml_predictions_section(preds_df: pd.DataFrame) -> dict[str, Any]:
     records = preds_df.to_dict(orient="records")
     all_warnings: list[str] = []
     for rec in records:
-        all_warnings.extend(rec.get("warnings", []) or [])
+        # Concatenating incomplete rows can introduce a scalar NaN here.
+        if isinstance(rec.get("warnings"), (list, tuple)):
+            all_warnings.extend(rec["warnings"])
     return {
         "note": (
             "Verbatim per-flight output from DisruptionPredictor. Includes the "
@@ -406,7 +411,14 @@ def run_recovery_pipeline(
 
     # ---- Step 4-5: scenario generation + MILP input assembly (REUSED) -----
     try:
-        inputs = assemble_milp_inputs(preds_df)
+        # Keep scored evidence separate from hypothetical probability shocks.
+        scenario_df = preds_df.copy()
+        for col, scale in (("delay_probability", config.delay_scale),
+                           ("cancellation_probability", config.cancel_scale)):
+            if scale != 1:
+                scenario_df[col] = (scenario_df[col] * scale).clip(upper=1)
+        overrides = {"delay_floors": config.delay_floors} if config.delay_floors else {}
+        inputs = assemble_milp_inputs(scenario_df, **overrides)
     except (MilpInputError, ValueError) as exc:
         return _error_result(
             "input_error", f"MILP input assembly failed (invalid input or missing predictions): {exc}",
@@ -415,6 +427,8 @@ def run_recovery_pipeline(
         )
 
     scenario_assumptions_section = _scenario_assumptions_section(inputs)
+    scenario_assumptions_section.update(delay_floors=config.delay_floors or {},
+                                        delay_scale=config.delay_scale, cancel_scale=config.cancel_scale)
 
     # ---- Step 6: build + solve the frozen MILP v1.0 formulation ------------
     try:
@@ -442,8 +456,10 @@ def run_recovery_pipeline(
             ml_predictions=ml_predictions_section, scenario_assumptions=scenario_assumptions_section,
         )
 
+    raw_status = getattr(solve_result.get("raw_stats"), "status", None)
     solver_diagnostics = {
         "solver_status": solve_result["status"],
+        "termination_status": getattr(raw_status, "name", None),
         "has_solution": solve_result["has_solution"],
         "objective_usd": solve_result["objective_usd"],
         "solve_time_sec": solve_result["solve_time_sec"],
@@ -505,7 +521,7 @@ def run_recovery_pipeline(
         "Solver found and independently validated a provably optimal recovery plan."
         if final_status == "optimal"
         else (
-            "Solver reached its time limit with a feasible, constraint- and "
+            "Solver returned a feasible, constraint- and "
             "objective-validated recovery plan that is NOT proven optimal."
         )
     )
