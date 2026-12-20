@@ -107,10 +107,16 @@ class OllamaAdapter:
                 "error": str(exc),
             }
 
+    def select_records(self, system_prompt, user_prompt, schema, limit):
+        return self.generate_explanation(
+            system_prompt, user_prompt, schema=schema, budget=64 + 8 * limit
+        )
+
     def generate_explanation(
         self,
         system_prompt: str,
         user_prompt: str,
+        *, schema=None, budget=None,
     ) -> OllamaInvocation:
         """Invoke Ollama to generate a structured explanation.
 
@@ -126,7 +132,8 @@ class OllamaAdapter:
                 top_p=self.config.top_p,
                 top_k=self.config.top_k,
                 num_ctx=self.config.num_ctx,
-                num_predict=self.config.num_predict,
+                num_predict=min(budget, self.config.num_predict) if budget else self.config.num_predict,
+                **({"response_format": schema} if schema else {}),
                 think=self.config.think,
             )
         except Exception as exc:  # pragma: no cover - defensive guard

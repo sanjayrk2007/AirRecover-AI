@@ -184,6 +184,12 @@
               Ask about the selected run. The assistant selects verified facts and cannot change decisions.
             </div>
           </div>
+          <label>Answer mode
+            <select id="answer-mode">
+              <option value="auto">Auto · run data or advice</option>
+              <option value="advice">Ask Qwen · general advice</option>
+            </select>
+          </label>
           <form class="chat-input-row" id="chat-form">
             <input type="text" id="chat-input" placeholder="e.g. What is the total cost?" autocomplete="off" />
             <button type="submit" class="btn btn-primary">Ask</button>

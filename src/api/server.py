@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
+from src.assistant.advisory import advise
 from src.api.hypothetical import propose, validate
 from src.ml.inference import DisruptionPredictor
 from src.optimization.recovery_pipeline import score_ml_predictions
@@ -327,6 +328,8 @@ class AirRecoverHandler(BaseHTTPRequestHandler):
                 raise ValueError("Expected JSON object")
             if path == "/api/recovery/run":
                 self._send_json(HTTPStatus.OK, _run(body))
+            elif path == "/api/assistant/advice":
+                self._send_json(HTTPStatus.OK, advise(body, OllamaConfig.from_env()))
             elif path == "/api/assistant/propose":
                 self._send_json(HTTPStatus.OK, propose(body.get("description"), OllamaConfig.from_env()))
             elif path == "/api/recovery/preview":

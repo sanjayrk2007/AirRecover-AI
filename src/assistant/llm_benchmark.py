@@ -435,6 +435,7 @@ class OllamaClient:
         num_ctx: int,
         num_predict: int,
         think: bool | str | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> OllamaInvocation:
         started = time.monotonic()
         try:
@@ -451,6 +452,8 @@ class OllamaClient:
                     "num_predict": num_predict,
                 },
             }
+            if response_format is not None:
+                request_payload["format"] = response_format
             if think is not None:
                 request_payload["think"] = think
             response = requests.post(

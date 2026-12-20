@@ -13,7 +13,10 @@ falls back deterministically to `None`.
 """
 from __future__ import annotations
 
+import logging
 import re
+
+from . import briefing
 from typing import Any
 
 from src.assistant.llm_benchmark import (
@@ -123,25 +126,50 @@ def explain_recovery_result(
 
     fixture = _build_production_fixture(pipeline_result, context)
     fixture["question"] = question
-    fact_catalog = build_fact_catalog(fixture)
-    if question:
-        # Keep detailed scenarios inside the small local context window.
-        ids = set(re.findall(r"\bF\d+\b", question.upper()))
-        fact_catalog["facts"] = [
-            entry for entry in fact_catalog["facts"]
-            if (entry["type"] != "delay" or ids)
-            and (not ids or (entry.get("fact") or {}).get("flight_id") in ids | {None})
-        ]
-    user_prompt = build_user_prompt(fixture, fact_catalog=fact_catalog)
-
     llm_adapter = adapter or OllamaAdapter(effective_config)
-    invocation = llm_adapter.generate_explanation(SYSTEM_PROMPT, user_prompt)
-    if invocation.error is not None or not invocation.raw_response.strip():
-        return None
+    if hasattr(llm_adapter, "select_records"):
+        # Catalog generation uses the fixture name to determine available sections.
+        fixture["name"] += " delay validation"
+        fact_catalog = build_fact_catalog(fixture)
+        rows = briefing.shortlist(fact_catalog["facts"], question)
+        if not rows:
+            return None
+        fact_catalog["facts"] = rows
+        prompt, schema, limit = briefing.selection_request(rows, question)
+        invocation = llm_adapter.select_records(briefing.SYSTEM, prompt, schema, limit)
+        logging.getLogger(__name__).info(
+            "selection seconds=%s input_tokens=%s output_tokens=%s load_ns=%s prompt_ns=%s generation_ns=%s failed=%s",
+            invocation.total_latency_sec, invocation.prompt_eval_count, invocation.eval_count,
+            invocation.load_duration_ns, invocation.prompt_eval_duration_ns,
+            invocation.eval_duration_ns, bool(invocation.error),
+        )
+        if invocation.error or invocation.done_reason == "length":
+            return None
+        raw = briefing.expand_selection(invocation.raw_response, rows, limit)
+        if not raw:
+            return None
+    else:
+        # Compatibility with adapters implementing only the original contract.
+        fact_catalog = build_fact_catalog(fixture)
+        if question:
+            # Keep detailed scenarios inside the small local context window.
+            ids = set(re.findall(r"\bF\d+\b", question.upper()))
+            fact_catalog["facts"] = [
+                entry for entry in fact_catalog["facts"]
+                if (entry["type"] != "delay" or ids)
+                and (not ids or (entry.get("fact") or {}).get("flight_id") in ids | {None})
+            ]
+        user_prompt = build_user_prompt(fixture, fact_catalog=fact_catalog)
+
+        invocation = llm_adapter.generate_explanation(SYSTEM_PROMPT, user_prompt)
+        if invocation.error is not None or not invocation.raw_response.strip():
+            return None
+
+        raw = invocation.raw_response
 
     try:
         assembled_json, _ = assemble_selected_response(
-            invocation.raw_response,
+            raw,
             fixture,
             fact_catalog,
         )

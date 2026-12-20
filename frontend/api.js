@@ -51,6 +51,9 @@ const AirRecoverAPI = (() => {
         }),
       }),
 
+    advice: (question, previous) => request("/api/assistant/advice", {
+      method: "POST", body: JSON.stringify({question, previous}),
+    }),
     propose: description => request("/api/assistant/propose", {
       method: "POST", body: JSON.stringify({description}),
     }),

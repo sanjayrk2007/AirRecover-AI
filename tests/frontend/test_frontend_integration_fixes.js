@@ -320,4 +320,61 @@ check("checkHealth distinguishes configured, reachable, and model available stat
   assert.ok(fn.includes("model missing"), "must label missing model distinctly");
 });
 
+check("follow-ups require a single flight in the current chat", () => {
+  const focus = eval("(" + extractFunction("singleFlight") + ")");
+  const resolve = eval("(" + extractFunction("contextualQuestion") + ")");
+  assert.strictEqual(focus("F001 and F002"), "");
+  assert.strictEqual(resolve("What is its risk?", focus("F001 (60 min)")), "What is F001's risk?");
+  assert.strictEqual(resolve("What is its risk?", ""), "What is its risk?");
+  assert.strictEqual(resolve("Compare it to F002", "F001"), "Compare it to F002");
+  assert.ok(code.includes("delete log.dataset.flight"));
+});
+
+check("hypotheticals route to the editor before any explanation request", () => {
+  const scenario = eval("(" + extractFunction("scenarioQuestion") + ")");
+  assert.ok(scenario("What if its delay doubles?"));
+  assert.ok(!scenario("How exposed are we to a domino effect?"));
+  const submit = extractFunction("handleAssistantSubmit");
+  assert.ok(submit.indexOf("editor.open = true") >= 0);
+  assert.ok(!submit.includes("execute("));
+});
+
+check("aircraft exposure sums operated legs and refuses missing evidence", () => {
+  const exposure = eval("(" + extractFunction("aircraftExposure") + ")");
+  const rows = [{flight_id:"F001", assigned_aircraft:"AC001"},
+    {flight_id:"F002", assigned_aircraft:"AC001"}, {cancelled:true}];
+  assert.ok(exposure(rows, [{id:"F001",delay:15},{id:"F002",delay:10}]).includes("25.0 min"));
+  assert.ok(exposure(rows, []).includes("Incomplete"));
+});
+
+check("advisory routing keeps operational requests separate", () => {
+  const route = eval("(" + extractFunction("advisoryIntent") + ")");
+  assert.ok(route("should we need to shift to AWS due to Microsoft outage"));
+  assert.ok(route("How should airlines communicate delays to passengers?"));
+  assert.ok(route("What are the risks?", "Should we migrate?"));
+  assert.ok(!route("What if the outage lasts another 120 minutes?"));
+  assert.ok(!route("What is F001's delay probability?"));
+  assert.ok(!route("Is AWS down right now?"));
+});
+
+check("attribute queries, cost analysis and assignment follow-ups", () => {
+  const firstDelayValue = () => 60;
+  const riskPercent = eval("(" + extractFunction("riskPercent") + ")");
+  const fmtUsd = n => "$" + n;
+  const resolve = eval("(" + extractFunction("contextualQuestion") + ")");
+  const answer = eval("(" + extractFunction("answerFromRun") + ")");
+  const run = {recovery_context:{}, pipeline_result:{status:"optimal",
+    ml_predictions:{predictions:[{flight_id:"F001", delay_probability:0.17099, cancellation_probability:0.03026}]},
+    recovery_decisions:{operated_flights:16, cancelled_flights:0, cancellations:[],
+      aircraft_assignments:[{flight_id:"F001",assigned_aircraft:"AC001"}], delays_by_flight_by_scenario:{},
+      cost_breakdown_usd:{total_objective:592.57, expected_delay_cost:458.49,
+        expected_excess_penalty:134.08, cancellation_cost:0}}}};
+  assert.strictEqual(answer(run,resolve("Which aircraft is assigned to it?", "F001")), "F001 is assigned to AC001.");
+  const risk = answer(run, resolve("What is its cancellation probability?", "F001"));
+  assert.ok(risk.includes("3.026%") && !risk.includes("AC001"));
+  assert.ok(answer(run,"What is F001's delay probability?").includes("17.099%"));
+  const why = answer(run,"Why did the optimizer operate all flights despite the disruption?");
+  assert.ok(why.includes("minimum-cost") && why.includes("458.49") && why.includes("134.08"));
+});
+
 process.exit(failures === 0 ? 0 : 1);

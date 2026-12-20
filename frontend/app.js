@@ -54,7 +54,7 @@
           overview: ["Operations Overview", "Synthetic network · ML risk · recovery posture"],
           recovery: ["Recovery Management", "Solver-validated aircraft reassignment and cancellation decisions"],
           analytics: ["Analytics", "Trends derived from recovery runs executed this session"],
-          assistant: ["AI Operations Assistant", "Explains validated backend results — cannot alter solver decisions"],
+          assistant: ["AI Operations Assistant", "Ask about a recovery plan or explore general strategies with Qwen"],
         };
         $("#view-title").textContent = titles[view][0];
         $("#view-sub").textContent = titles[view][1];
@@ -301,6 +301,68 @@
       custom.duration_min + " min window", custom.delay_min + " min minimum delay"].join(" · ");
   }
 
+  // One unambiguous referent, held only while this run's chat is visible.
+  function contextualQuestion(question, flight) {
+    if (!flight || /\bF\d+\b/i.test(question)) return question;
+    return question.replace(/\b(its|it|that flight|this flight)\b/i,
+      word => flight + (word.toLowerCase() === "its" ? "'s" : ""));
+  }
+
+  function singleFlight(text) {
+    const ids = new Set(text.toUpperCase().match(/\bF\d+\b/g) || []);
+    return ids.size === 1 ? [...ids][0] : "";
+  }
+
+  function aircraftExposure(assignments, flights) {
+    const totals = new Map();
+    for (const row of assignments) {
+      if (row.cancelled) continue;
+      const delay = flights.find(f => f.id === row.flight_id)?.delay;
+      if (!row.assigned_aircraft || !Number.isFinite(delay))
+        return "Incomplete assignment or delay data prevents a fleet comparison.";
+      totals.set(row.assigned_aircraft, (totals.get(row.assigned_aircraft) || 0) + delay);
+    }
+    if (!totals.size) return "No operated aircraft to compare.";
+    return "Sum of displayed delay minutes across operated flights by assigned aircraft. " +
+      "This measures exposure. It cannot establish causation.\n" +
+      [...totals].sort((a,b) => b[1] - a[1]).map(([id, minutes]) =>
+        id + " · " + minutes.toFixed(1) + " min").join("\n");
+  }
+
+  function scenarioQuestion(question) {
+    return /\b(what if|what happens if|what would happen if|lasts another|simulate|suppose|imagine|extend the disruption)\b/i.test(question);
+  }
+
+  function advisoryIntent(text, previous) {
+    if (/\b(?:f\d+|ac\d+|solver|this plan|this run|our recovery|currently|right now|confirm that|how many|what if|simulate|force|override)\b/i.test(text)) return false;
+    return /\b(?:cloud|multi-cloud|aws|azure|migration|migrate|failover|redundancy|resilience|continuity|communications?|communicate|reinforcement learning|disaster recovery|cybersecurity)\b/i.test(text)
+      || /^(?:how (?:can|should|do) (?:airlines|we)|should we|what are the (?:advantages|disadvantages)|what additional data)/i.test(text)
+      || Boolean(previous && /^(?:why\??$|how so|what about|and what|elaborate|tell me more|what are the (?:drawbacks|risks|trade-offs))/i.test(text));
+  }
+
+  async function showAdvice(question, log) {
+    const request = ++revision;
+    const button = $("#chat-form button");
+    button.disabled = true;
+    const pending = appendChat("system", "Asking local Qwen for general guidance…");
+    try {
+      const reply = await AirRecoverAPI.advice(question, log.dataset.topic || "");
+      if (request !== revision) return;
+      if (reply.kind !== "advisory") {
+        appendChat("system", escapeHtml(reply.answer));
+        return;
+      }
+      log.dataset.topic = question;
+      appendChat("assistant", '<span class="tag-llm">Qwen advisory · general guidance · no live or solver verification</span>' +
+        escapeHtml(reply.answer));
+    } catch (err) {
+      if (request === revision) appendChat("system", escapeHtml(err.message));
+    } finally {
+      pending?.remove();
+      button.disabled = false;
+    }
+  }
+
   function answerFromRun(run, question) {
     const result = run.pipeline_result;
     const decisions = result.recovery_decisions;
@@ -329,7 +391,40 @@
     if (/\b(change|set|force|override|modify|mutate|edit)\b.*\b(solver|result|plan|cancel|decision|delay|assignment)/.test(q)) {
       return "I cannot modify solver decisions. The recovery plan is read-only and produced by the deterministic MILP optimizer. To explore different assumptions, create a new confirmed hypothetical scenario in the disruption editor.";
     }
-    if (/\b(what if|what happens if|lasts another|would|could|simulate|instead|passenger|crew|currently experiencing|confirm that)\b/.test(q)) return null;
+    if (/\b(passengers?|connections?|crew)\b/.test(q))
+      return "This run has no passenger itineraries, connection outcomes or crew schedules. Those impacts cannot be quantified.";
+    if (/currently experiencing|confirm that|real.time outage/.test(q))
+      return "This dashboard models hypothetical disruptions and cannot verify live incidents.";
+    if (/\b(what if|what happens if|lasts another|simulate|instead)\b/.test(q) ||
+        /would.*(cancel|save)|could.*save|cheaper to/.test(q))
+      return "An alternative needs its own confirmed solve. The editor supports minimum departure delays. Forced cancellations and outage effects are unavailable.";
+    if (/\b(cancel|reassign|ground)\s+(flight\s+)?f\d+/.test(q))
+      return "I cannot modify solver decisions. This plan is read-only.";
+    if (!ids.length && /\b(aircraft|tail)\b/.test(q) && /most delay|delay burden|contribut|exposure|accumulat/.test(q))
+      return aircraftExposure(decisions.aircraft_assignments, flights);
+    if (!ids.length && /financial trade.?off|cost trade.?off|why.*(?:operat|cancel|all flights)/.test(q)) {
+      const status = result.status === "optimal"
+        ? "The solver found a minimum-cost plan under the modeled constraints."
+        : "The selected plan has no confirmed optimality guarantee.";
+      const portion = value => costs.total_objective > 0 && Number.isFinite(value)
+        ? " (" + (100 * value / costs.total_objective).toFixed(1) + "%)" : "";
+      return [status, decisions.operated_flights + " operated · " + cancelled + ".",
+        "Total " + fmtUsd(costs.total_objective),
+        "Expected delay " + fmtUsd(costs.expected_delay_cost) + portion(costs.expected_delay_cost),
+        "Excess-delay penalties " + fmtUsd(costs.expected_excess_penalty) + portion(costs.expected_excess_penalty),
+        "Cancellation " + fmtUsd(costs.cancellation_cost),
+        "The objective balances delay costs against cancellation penalties. Pricing a specific alternative requires another solve."].join("\n");
+    }
+    if (!ids.length && /ceo|executive briefing|brief.*manager/.test(q))
+      return summary + "\nReview the most delayed departures and check aircraft turnaround margins before assessing knock-on effects.";
+    if (!ids.length && /domino|knock.on|downstream|vulnerabilit/.test(q))
+      return longest + "\nA late arrival can affect the next departure on the same aircraft if it consumes the turnaround buffer. Check the next rotation before inferring a cascade. This result alone cannot establish propagation.";
+    if (!ids.length && /prioriti[sz]|weakest point|biggest concern/.test(q) && !/risk|cost|probabilit|aircraft/.test(q))
+      return "Using expected departure delay as the priority criterion, review the longest delay first.\n" +
+        longest + "\nCheck turnaround buffers before assuming a downstream impact.";
+    if (/\b(domino|cascade|propagat\w*|knock.on|downstream|trade.off|tradeoff|weakest|manager|ceo|vulnerab\w*|consequences|prioriti[sz]\w*)\b/.test(q))
+      return null;
+    if (/\b(why|how come)\b/.test(q) && !ids.length) return null;
     if (ids.length) {
       if (/cost|price|saving/.test(q)) return null;
       return ids.map(id => {
@@ -337,6 +432,19 @@
         if (!a) return id + " is outside this run.";
         const p = predictions.find(row => row.flight_id === id);
         const delay = flights.find(row => row.id === id)?.delay;
+        if (/probabilit|risk|chance|likely/.test(q) && /cancel|delay|late/.test(q)) {
+          const metrics = [];
+          if (/cancel/.test(q)) metrics.push(["cancellation", p?.cancellation_probability]);
+          if (/delay|late/.test(q)) metrics.push(["delay", p?.delay_probability]);
+          return id + " · base ML " + metrics.map(([name, value]) =>
+            name + " risk " + (Number.isFinite(value) ? riskPercent(value) : "unavailable")).join(" · ") +
+            (floors[id] && /delay|late/.test(q) ? ". The scenario separately sets a " + floors[id] + " min minimum." : ".");
+        }
+        if (/aircraft|assigned|tail number/.test(q) && !/why/.test(q))
+          return id + (a.cancelled ? " was cancelled." : a.assigned_aircraft
+            ? " is assigned to " + a.assigned_aircraft + "." : " has no recorded assignment.");
+        if (/delay/.test(q) && !/why|minimum|floor/.test(q))
+          return id + (delay == null ? " has no recorded expected delay." : " has an expected departure delay of " + delay + " min.");
         return [id + (a.cancelled ? " was cancelled." : " operates on " + a.assigned_aircraft +
           (a.reassigned ? " after reassignment from " + a.original_aircraft : "") + "."),
           floors[id] ? "Confirmed minimum departure delay · " + floors[id] + " min." : "",
@@ -413,6 +521,8 @@
     const key = run?.run_id || state.activeScenario;
     if (log.dataset.run !== key) {
       log.dataset.run = key;
+      delete log.dataset.flight;
+      delete log.dataset.topic;
       log.replaceChildren();
       if (d) {
         appendChat("assistant", '<span class="tag-llm">Recovery summary · solver data</span>' +
@@ -945,18 +1055,43 @@
   async function handleAssistantSubmit(e) {
     e.preventDefault();
     const input = $("#chat-input");
-    const question = input.value.trim();
+    const original = input.value.trim();
+    const log = $("#chat-log");
+    const advice = $("#answer-mode").value === "advice" || advisoryIntent(original, log.dataset.topic);
+    const question = !advice && /\b(it|its|that flight|this flight)\b/i.test(original) && /risk|delay|probabilit|cancel|aircraft|assignment|operate/i.test(original)
+      ? contextualQuestion(original, log.dataset.flight) : original;
     if (!question || $("#chat-form button").disabled) return;
-    appendChat("user", escapeHtml(question));
+    appendChat("user", escapeHtml(original));
     input.value = "";
 
+    if (advice) {
+      delete log.dataset.flight;
+      await showAdvice(original, log);
+      return;
+    }
+    delete log.dataset.topic;
     const run = state.runsByScenario[state.activeScenario];
     if (!run || !run.pipeline_result) {
       appendChat("system", "No recovery run exists yet for the active scenario. Run recovery first, then ask about its decisions.");
       return;
     }
+    delete log.dataset.flight;
+    if (scenarioQuestion(question) && !/passenger|connection|forced cancellation|cancel (flight )?f\d+/i.test(question)) {
+      const editor = $("#editor");
+      editor.open = true;
+      const description = $("#description");
+      if (!description.value && !Array.from($("#proposal").querySelectorAll("input")).some(el => el.value)) {
+        description.value = question;
+      }
+      appendChat("system", "Review the disruption editor. Existing drafts are preserved. Specify departures, duration and minimum delay before confirming. No new solve has run.");
+      editor.scrollIntoView({block: "nearest"});
+      return;
+    }
     const direct = answerFromRun(run, question);
     if (direct) {
+      const focus = singleFlight(direct);
+      if (focus && run.pipeline_result.recovery_decisions?.aircraft_assignments.some(a => a.flight_id === focus))
+        log.dataset.flight = focus;
       appendChat("assistant", '<span class="tag-llm">Selected run · recorded data</span>' + escapeHtml(direct));
       return;
     }
@@ -978,14 +1113,17 @@
       // the raw-JSON-dump fallback below instead of ever being read.
       if (resp.explanation && typeof resp.explanation.summary === "string") {
         const exp = resp.explanation;
+        log.dataset.flight = singleFlight((exp.claims || []).map(c => c.text).join(" "));
         const claims = (exp.claims || [])
+          .map(c => c.facts?.some(f => f.type === "independent_validation")
+            ? {text: "Independent objective check · " + (resp.recovery_context?.validation_metadata?.independent_objective_validation?.status || "unavailable")} : c)
           .map((c) => `<li>${escapeHtml(c && typeof c.text === "string" ? c.text : JSON.stringify(c))}</li>`)
           .join("");
         const limitations = (exp.limitations || []).map((l) => `<li>${escapeHtml(l)}</li>`).join("");
         const unsupported = (exp.unsupported_requests || []).map((u) => `<li>${escapeHtml(u)}</li>`).join("");
         appendChat(
           "assistant",
-          `<span class="tag-llm">LLM explanation · backend-validated</span>${escapeHtml(exp.summary)}` +
+          `<span class="tag-llm">Qwen selection · verified run evidence</span>${escapeHtml(exp.summary)}` +
             (claims ? `<ul class="chat-claims">${claims}</ul>` : "") +
             (limitations ? `<p class="chat-sub">Limitations:</p><ul>${limitations}</ul>` : "") +
             (unsupported ? `<p class="chat-sub">Not covered:</p><ul>${unsupported}</ul>` : "")
@@ -993,7 +1131,7 @@
       } else {
         const label = resp.ollama_enabled ? "Verified AI reply unavailable · run data" : "Run data · Ollama off";
         appendChat("assistant", '<span class="tag-llm">' + label + '</span>' +
-          escapeHtml("I could not verify an answer to that question. Ask for a flight ID, risk ranking, cost or validation. For a changed scenario, open the disruption editor."));
+          escapeHtml("I could not verify that interpretation. Here is the selected plan for reference.\n" + answerFromRun(run, "summary")));
       }
     } catch (err) {
       if (request !== revision) return;
@@ -1017,6 +1155,7 @@
     initLayerControls();
     $("#run-recovery-btn").addEventListener("click", runRecovery);
     $("#refresh-compare-btn").addEventListener("click", loadScenarios);
+    $("#answer-mode").onchange = () => { delete $("#chat-log").dataset.topic; };
     $("#chat-form").addEventListener("submit", handleAssistantSubmit);
     if (window.L) initMap();
     else $("#map").textContent = "Map unavailable";

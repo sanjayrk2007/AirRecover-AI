@@ -280,3 +280,51 @@ def test_explain_recovery_result_rejects_malformed_aircraft_id_in_summary():
     adapter = _StubAdapter(cfg, _respond_bad_ac_id)
     assert explain_recovery_result(result, config=cfg, adapter=adapter) is None
     assert adapter.calls == 1
+
+
+def test_live_adapter_contract_without_network(monkeypatch):
+    from src.assistant.ollama_adapter import OllamaAdapter
+    from src.assistant import llm_benchmark
+
+    calls = []
+
+    def post(url, json, **kwargs):
+        calls.append(json)
+        assert json["format"]["additionalProperties"] is False
+        assert json["think"] is False
+        assert "canonical_fact" not in json["prompt"]
+        assert json["options"]["num_predict"] < 128
+        line = next(x for x in json["prompt"].splitlines() if "No cancellations" in x)
+        record = int(line.split(".")[0])
+
+        class Reply:
+            ok = True
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"response": '{"angle":"brief","records":[%d]}' % record,
+                        "done": True, "done_reason": "stop"}
+
+        return Reply()
+
+    monkeypatch.setattr(llm_benchmark.requests, "post", post)
+    adapter = OllamaAdapter(OllamaConfig(enabled=True))
+    result = _sample_optimal_result()
+    before = copy.deepcopy(result)
+    answer = explain_recovery_result(result, adapter=adapter, question="Brief the CEO")
+    assert answer and answer["claims"][0]["text"] == "No cancellations occurred."
+    assert result == before and len(calls) == 1
+
+
+@pytest.mark.parametrize("raw", [
+    '{"angle":"watch","records":[0]}', '{"angle":"unsupported","records":[]}',
+    '{"angle":"brief","records":[0,0]}', '{"angle":"brief","records":[-1]}',
+    '{"angle":"brief","records":[true]}', '{"angle":"brief","records":[1]}',
+    '{"angle":"brief","records":[0],"summary":"invented"}', 'invalid',
+])
+def test_unsafe_or_irrelevant_selections_fail_closed(raw):
+    from src.assistant.briefing import expand_selection
+    assert expand_selection(raw, [{"type": "cost", "fact_id": "fc-test"}], 3) is None
